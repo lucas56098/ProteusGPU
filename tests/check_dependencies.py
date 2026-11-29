@@ -54,7 +54,7 @@ MODULE_TABLE = [
     ("app", "params", "all below"),
     ("app", "io", "all below"),
     ("app", "simulation", "all below"),
-    ("app", "begrun", "all below"),
+    ("app", "setup", "all below"),
     ("app", "integrator", "all below"),
     ("app", "main", "all below"),
 ]

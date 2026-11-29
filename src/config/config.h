@@ -188,4 +188,14 @@ namespace config {
     constexpr double adiabatic_index = 5.0 / 3.0; // monoatomic gas
 #endif
 
+    constexpr double inverse_of_gamma_minus_one(double gamma) {
+        const double computed = 1.0 / (gamma - 1.0);
+        const double nearest  = (double)(long long)(2.0 * computed + 0.5) / 2.0;
+        const double off      = (computed > nearest) ? computed - nearest : nearest - computed;
+        return (off < 1e-12 * nearest) ? nearest : computed;
+    }
+    constexpr double gamma_minus_one_inv = inverse_of_gamma_minus_one(adiabatic_index);
+    static_assert(adiabatic_index != 5.0 / 3.0 || gamma_minus_one_inv == 1.5, "CONFIG: monoatomic gas needs 1.5");
+    static_assert(adiabatic_index != 7.0 / 5.0 || gamma_minus_one_inv == 2.5, "CONFIG: diatomic gas needs 2.5");
+
 } // namespace config

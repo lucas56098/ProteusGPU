@@ -136,9 +136,6 @@ namespace integrator {
             }
         }
         if constexpr (config::individual_timesteps) logging::print("\n%s", timesteps::LINE_BETWEEN_TOP_STEPS);
-        if constexpr (config::profiling)
-            io::write_profile(sim.parameters.output_directory, sim.profile, profile::profile_of_run());
-        logging::print("\nHYDRO: Finished after %d steps at t = %g", sim.step, sim.sync.time);
     }
 
     namespace {

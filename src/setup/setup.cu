@@ -1,6 +1,6 @@
-// implements starting and finishing a run (begrun.h)
+// implements starting and finishing a run (setup.h)
 
-#include "begrun/begrun.h"
+#include "setup/setup.h"
 
 #include "config/config.h"
 #include "device/device.h"
@@ -13,7 +13,7 @@
 #include <chrono>
 #include <string>
 
-namespace begrun {
+namespace setup {
 
     namespace {
 
@@ -109,6 +109,9 @@ namespace begrun {
     }
 
     void endrun(const simulation::Simulation& sim) {
+        logging::print("\nHYDRO: Finished after %d steps at t = %g", sim.step, sim.sync.time);
+        if constexpr (config::profiling)
+            io::write_profile(sim.parameters.output_directory, sim.profile, profile::profile_of_run());
         profile::print_summary();
         device::print_max_memory_usage();
         logging::print("MAIN: Done. (Total runtime = %g s)",
@@ -179,4 +182,4 @@ namespace begrun {
 
     } // namespace
 
-} // namespace begrun
+} // namespace setup

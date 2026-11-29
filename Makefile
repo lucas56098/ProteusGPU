@@ -239,18 +239,18 @@ check:
 	$(CLANG_FORMAT) --dry-run --Werror $(FORMATTED)
 	@echo "format check: every file is formatted"
 
-# the commit in the hello message; only Makefile and src count as changes. begrun.o is built again when it changes
+# the commit in the hello message; only Makefile and src count as changes. setup.o is built again when it changes
 GIT_PATHS  := Makefile src
 GIT_HASH   := $(shell git rev-parse --short HEAD 2>/dev/null)
 GIT_DIRTY  := $(shell { ! git diff-index --quiet HEAD -- $(GIT_PATHS) 2>/dev/null || [ -n "$$(git ls-files --others --exclude-standard -- src 2>/dev/null)" ]; } && echo -dirty)
 GIT_COMMIT := $(if $(GIT_HASH),$(GIT_HASH)$(GIT_DIRTY),unknown)
-$(BUILD_DIR)/begrun/begrun.o: DEFINES += '-DGIT_COMMIT="$(GIT_COMMIT)"'
+$(BUILD_DIR)/setup/setup.o: DEFINES += '-DGIT_COMMIT="$(GIT_COMMIT)"'
 ifneq ($(GIT_DIRTY),)
     GIT_DIFFSTAT := $(shell { git diff HEAD --numstat -- $(GIT_PATHS) 2>/dev/null; git ls-files --others --exclude-standard -- src 2>/dev/null | while IFS= read -r f; do printf "%d\t0\n" "$$(wc -l < "$$f")"; done; } | awk '{a+=$$1; d+=$$2} END {printf "+%d -%d", a+0, d+0}')
-    $(BUILD_DIR)/begrun/begrun.o: DEFINES += '-DGIT_DIFFSTAT="$(GIT_DIFFSTAT)"'
+    $(BUILD_DIR)/setup/setup.o: DEFINES += '-DGIT_DIFFSTAT="$(GIT_DIFFSTAT)"'
 endif
 
-$(BUILD_DIR)/begrun/begrun.o: $(BUILD_DIR)/commit_of_build
+$(BUILD_DIR)/setup/setup.o: $(BUILD_DIR)/commit_of_build
 $(BUILD_DIR)/commit_of_build: FORCE
 	@mkdir -p $(dir $@)
 	@echo '$(GIT_COMMIT) $(GIT_DIFFSTAT)' | cmp -s - $@ || echo '$(GIT_COMMIT) $(GIT_DIFFSTAT)' > $@

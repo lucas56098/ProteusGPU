@@ -32,7 +32,7 @@ namespace gas {
     }
 
     HD inline double energy_density(const Primitive& w) {
-        return w.pressure / (config::adiabatic_index - 1.0) + 0.5 * w.density * norm2(w.velocity);
+        return w.pressure * config::gamma_minus_one_inv + 0.5 * w.density * norm2(w.velocity);
     }
 
     HD inline double sound_speed(const Primitive& w) {
@@ -40,7 +40,7 @@ namespace gas {
     }
 
     HD inline double pressure_of(double density, const Vec& velocity, double energy_per_volume) {
-        return (config::adiabatic_index - 1.0) * (energy_per_volume - 0.5 * density * norm2(velocity));
+        return (energy_per_volume - 0.5 * density * norm2(velocity)) / config::gamma_minus_one_inv;
     }
 
     HD inline Conserved conserved_of(const Primitive& w, double volume) {
@@ -51,7 +51,7 @@ namespace gas {
     HD inline Primitive primitive_of(const Conserved& u, double volume) {
         const double density  = u.mass / volume;
         const Vec    velocity = u.momentum / u.mass;
-        const double pressure = (config::adiabatic_index - 1.0) * (u.energy / volume - 0.5 * density * norm2(velocity));
+        const double pressure = (u.energy / volume - 0.5 * density * norm2(velocity)) / config::gamma_minus_one_inv;
         return Primitive{density, velocity, pressure};
     }
 

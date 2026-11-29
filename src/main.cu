@@ -12,9 +12,9 @@ Version: 0.8
 Authors: Lucas Schleuss (MPA Garching), Dylan Nelson (ITA Heidelberg)
 ===========================================================================*/
 
-#include "begrun/begrun.h"
 #include "integrator/integrator.h"
 #include "mpi/mpi.h"
+#include "setup/setup.h"
 #include "simulation/simulation.h"
 #include "timers/timers.h"
 #include <cstdlib>
@@ -25,11 +25,11 @@ int main(int argc, char* argv[]) {
         const timers::Scope total("TOTAL");
 
         simulation::Simulation sim;
-        begrun::begrun(argc, argv, sim);
+        setup::begrun(argc, argv, sim);
 
         integrator::run(sim);
 
-        begrun::endrun(sim);
+        setup::endrun(sim);
     }
     mpi::finalize();
     return EXIT_SUCCESS;
