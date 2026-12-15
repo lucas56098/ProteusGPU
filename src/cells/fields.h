@@ -15,7 +15,7 @@ namespace cells {
         function(cells.energy);
         for_each_gradient_field(cells, function);
         function(cells.cfl_step);
-        if constexpr (config::astro_physics && config::individual_timesteps) function(cells.source_clock);
+        if constexpr (config::has_sources && config::individual_timesteps) function(cells.source_clock);
         for_each_step_field(cells, function);
     }
 

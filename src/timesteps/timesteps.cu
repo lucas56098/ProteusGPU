@@ -219,7 +219,7 @@ namespace timesteps {
                                           const mesh::CellList& active,
                                           const CellSteps&      steps,
                                           double*               source_clock) {
-        if constexpr (!config::astro_physics || !config::individual_timesteps) {
+        if constexpr (!config::has_sources || !config::individual_timesteps) {
             return SourceTimes{nullptr, 0.5 * length};
         } else {
             const int* start       = steps.start.data();

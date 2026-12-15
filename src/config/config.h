@@ -20,9 +20,18 @@
 #endif
 
 #if !defined(ASTRO_PHYSICS) &&                                                                                         \
-    (defined(NFW) || defined(HERNQUIST) || defined(SMBH) || defined(COOLING) || defined(SF_FEEDBACK) ||                \
-     defined(AGN_THERMAL) || defined(AGN_KINETIC) || defined(LIMITERS))
+    (defined(COOLING) || defined(SF_FEEDBACK) || defined(AGN_THERMAL) || defined(AGN_KINETIC) || defined(LIMITERS))
 #error "CONFIG: the astrophysical sources need ASTRO_PHYSICS"
+#endif
+
+#if defined(GRAVITY_STATIC) != (defined(GRAVITY_STATIC_AXIS) || defined(GRAVITY_STATIC_NFW) ||                         \
+                                defined(GRAVITY_STATIC_HERNQUIST) || defined(GRAVITY_STATIC_SMBH))
+#error "CONFIG: GRAVITY_STATIC needs at least one of GRAVITY_STATIC_AXIS, _NFW, _HERNQUIST, _SMBH, and they need it"
+#endif
+
+#if !defined(ASTRO_PHYSICS) &&                                                                                         \
+    (defined(GRAVITY_STATIC_NFW) || defined(GRAVITY_STATIC_HERNQUIST) || defined(GRAVITY_STATIC_SMBH))
+#error "CONFIG: GRAVITY_STATIC_NFW, _HERNQUIST and _SMBH need ASTRO_PHYSICS, for the units of their parameters"
 #endif
 
 // HD marks a function that can be called on the CPU and GPU
@@ -88,6 +97,34 @@ namespace config {
     constexpr bool acoustic_test = false;
 #endif
 
+// static external gravity (gravity_static) and its fields
+#ifdef GRAVITY_STATIC
+    constexpr bool gravity_static = true;
+#else
+    constexpr bool gravity_static = false;
+#endif
+#ifdef GRAVITY_STATIC_AXIS
+    constexpr bool gravity_static_axis = true;
+#else
+    constexpr bool gravity_static_axis = false;
+#endif
+#ifdef GRAVITY_STATIC_NFW
+    constexpr bool gravity_static_nfw = true;
+#else
+    constexpr bool gravity_static_nfw = false;
+#endif
+#ifdef GRAVITY_STATIC_HERNQUIST
+    constexpr bool gravity_static_hernquist = true;
+#else
+    constexpr bool gravity_static_hernquist = false;
+#endif
+#ifdef GRAVITY_STATIC_SMBH
+    constexpr bool gravity_static_smbh = true;
+#else
+    constexpr bool gravity_static_smbh = false;
+#endif
+    constexpr bool gravity_static_radial = gravity_static_nfw || gravity_static_hernquist || gravity_static_smbh;
+
 #ifdef ENABLE_PROFILING
     constexpr bool profiling = true;
 #else
@@ -104,26 +141,11 @@ namespace config {
     constexpr bool single_step = false;
 #endif
 
-// astrophysical sources: potentials, SMBH, cooling, feedback, limiters
+// astrophysical sources: cooling, feedback, limiters
 #ifdef ASTRO_PHYSICS
     constexpr bool astro_physics = true;
 #else
     constexpr bool astro_physics = false;
-#endif
-#ifdef NFW
-    constexpr bool nfw = true;
-#else
-    constexpr bool nfw = false;
-#endif
-#ifdef HERNQUIST
-    constexpr bool hernquist = true;
-#else
-    constexpr bool hernquist = false;
-#endif
-#ifdef SMBH
-    constexpr bool smbh = true;
-#else
-    constexpr bool smbh = false;
 #endif
 #ifdef COOLING
     constexpr bool cooling = true;
@@ -150,8 +172,10 @@ namespace config {
 #else
     constexpr bool limiters = false;
 #endif
-    constexpr bool static_potential = nfw || hernquist || smbh;
-    constexpr bool agn              = agn_thermal || agn_kinetic;
+    constexpr bool agn = agn_thermal || agn_kinetic;
+
+    // source terms around the hydro, which share the source clocks of the cells
+    constexpr bool has_sources = astro_physics || gravity_static;
 
 // moving mesh regularization (keeping the cells "round")
 #ifdef REGULARIZE_MESH_DISTANCE

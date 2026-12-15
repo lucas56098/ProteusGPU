@@ -3,6 +3,7 @@
 // Reads the command line and param.txt, with every parameter of a run defined once.
 
 #include "astro/astro.h"
+#include "gravity_static/gravity_static.h"
 
 #include <string>
 
@@ -24,6 +25,9 @@ namespace params {
         // with ACOUSTIC_TEST, instead of ic_file: the cells along a side of one wave, and the waves along a side
         long acoustic_cells_per_wave = 0;
         long acoustic_waves_per_side = 0;
+
+        // with GRAVITY_STATIC: the static external acceleration, in code units
+        gravity_static::Parameters gravity_static;
 
         // with ASTRO_PHYSICS: the code units and the sources of the switches turned on
         astro::Parameters astro;

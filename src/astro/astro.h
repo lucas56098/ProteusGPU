@@ -39,7 +39,10 @@ namespace astro {
         // whether the AGN switched on at the last START, inside a top step
         bool agn_switched_on() const;
 
-        // first half of the step, before the hydro: the static potential, then cooling, the stars and the AGN
+        // the static gravity (i.e. potential), which the kernels below apply with the other sources
+        void set_gravity(const gravity_static::Field& field) { gravity = field; }
+
+        // first half of the step, before the hydro: the static gravity, then cooling, the stars and the AGN
         void apply_first_half(const timesteps::SourceTimes& time,
                               const mesh::CellList&         active,
                               const Vec*                    position,
@@ -57,13 +60,13 @@ namespace astro {
         double lowest_specific_energy() const;
 
       private:
-        CodeUnits    units;
-        Potential    potential;
-        CoolingTable cooling_table;
-        Cooling      cooling;
-        Stars        stars;
-        Agn          agn;
-        Limiters     limiters;
+        CodeUnits             units;
+        gravity_static::Field gravity;
+        CoolingTable          cooling_table;
+        Cooling               cooling;
+        Stars                 stars;
+        Agn                   agn;
+        Limiters              limiters;
 
         device::Array<double> cold_mass{"astro: cold mass of every cell", 0};
         double                cold_mass_near_the_centre = 0.0;
@@ -73,13 +76,13 @@ namespace astro {
 
     // the sources in code units, as kernels read them
     struct SourcePointers {
-        Potential potential;
-        Cooling   cooling;
-        Stars     stars;
-        Agn       agn;
-        Limiters  limiters;
-        double    accretion_rate; // of the black hole, while it fires
-        double    power;
+        gravity_static::Field gravity;
+        Cooling               cooling;
+        Stars                 stars;
+        Agn                   agn;
+        Limiters              limiters;
+        double                accretion_rate; // of the black hole, while it fires
+        double                power;
     };
 
 } // namespace astro

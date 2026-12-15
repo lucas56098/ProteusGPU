@@ -177,12 +177,10 @@ namespace integrator {
 
             {
                 const timers::Scope timer("SOURCES");
-                sim.sources.apply_first_half(
-                    sim.top.times_of_sources(
-                        timesteps::Half::first, active, sim.cells.steps, sim.cells.source_clock.data()),
-                    active,
-                    sim.cells.position.data(),
-                    state);
+                const timesteps::SourceTimes time = sim.top.times_of_sources(
+                    timesteps::Half::first, active, sim.cells.steps, sim.cells.source_clock.data());
+                sim.gravity_static.apply_half(time, active, sim.cells.position.data(), state);
+                sim.sources.apply_first_half(time, active, sim.cells.position.data(), state);
             }
 
             // the neighbours on other ranks get the primitive variables before the gradients
@@ -471,12 +469,10 @@ namespace integrator {
 
             {
                 const timers::Scope timer("SOURCES");
-                sim.sources.apply_second_half(
-                    sim.top.times_of_sources(
-                        timesteps::Half::second, of_sync.active, sim.cells.steps, sim.cells.source_clock.data()),
-                    of_sync.active,
-                    sim.cells.position.data(),
-                    state);
+                const timesteps::SourceTimes time = sim.top.times_of_sources(
+                    timesteps::Half::second, of_sync.active, sim.cells.steps, sim.cells.source_clock.data());
+                sim.gravity_static.apply_half(time, of_sync.active, sim.cells.position.data(), state);
+                sim.sources.apply_second_half(time, of_sync.active, sim.cells.position.data(), state);
             }
             {
                 const timers::Scope timer("UNPHYS_CHECK");

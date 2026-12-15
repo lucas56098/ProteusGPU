@@ -39,6 +39,12 @@ MOVING_MESH                         # mesh flows with the gas (otherwise static)
 
 #ADIABATIC_INDEX=1.4                # sets adiabatic index of the ideal gas (default: 5./3.)
 
+#GRAVITY_STATIC                     # static external gravity master switch, with one or more of the following options:
+#GRAVITY_STATIC_AXIS                #  - along one box-aligned axis
+#GRAVITY_STATIC_NFW                 #  - NFW potential e.g. dark matter halo (radial), needs ASTRO_PHYSICS
+#GRAVITY_STATIC_HERNQUIST           #  - Hernquist potential e.g. central galaxy (radial), needs ASTRO_PHYSICS
+#GRAVITY_STATIC_SMBH                #  - softened point source potential e.g. black hole (radial), needs ASTRO_PHYSICS
+
 #TREE_LEAF_POINTS=8                 # points in a leaf of the neighbour tree, 1 to 15 (default: 8)
 #MESH_MIN_CELLS_ON_GPU=1000         # lists of fewer cells are built on the CPU, 0 for none (default: 1000)
 
@@ -47,10 +53,6 @@ MOVING_MESH                         # mesh flows with the gas (otherwise static)
 ################################################################
 
 #ASTRO_PHYSICS          # main switch of this module. code units in cgs from param.txt
-
-#NFW                    # static potential of a dark matter halo
-#HERNQUIST              # static potential of the central galaxy
-#SMBH                   # static potential of softened point source
 
 #COOLING                # radiative cooling from a table, down to a temperature floor
 

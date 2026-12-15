@@ -35,7 +35,7 @@ namespace cells {
         device::Array<gas::Conserved> conserved_backup{"cells: conserved variables before the fluxes", 0};
         device::Array<Vec> mesh_velocity{"cells: mesh velocities", 0}; // from the start of the step; moving mesh only
         device::Array<double> cfl_step{"cells: CFL steps", 0}; // of the cells that begin a step, at its start
-        // with ASTRO_PHYSICS and individual timesteps: the tick up to which the sources of the cell ran
+        // with source terms (ASTRO_PHYSICS, GRAVITY_STATIC) and individual timesteps: the tick up to which they ran
         device::Array<double> source_clock{"cells: source clocks", 0};
         timesteps::CellSteps  steps; // with individual timesteps
 

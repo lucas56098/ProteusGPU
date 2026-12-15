@@ -40,6 +40,16 @@ namespace setup {
 
         const params::RunParameters& parameters = sim.parameters;
         const Start                  start      = read_cells(parameters, sim.cells);
+        {
+            // static gravitational potentials: convert from astrophysical to code units
+            gravity_static::Parameters gravity = parameters.gravity_static;
+            if constexpr (config::astro_physics) {
+                astro::static_potentials_in_code_units(
+                    parameters.astro, astro::code_units_of(parameters.astro.units), gravity);
+            }
+            sim.gravity_static.set_up(gravity);
+            sim.sources.set_gravity(sim.gravity_static.field());
+        }
         sim.sources.set_up(parameters.astro);
         logging::print("HYDRO: Initialized hydro for %lld particles",
                        mpi::sum_over_ranks((long long)sim.cells.n_cells));

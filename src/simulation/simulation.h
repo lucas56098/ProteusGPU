@@ -6,6 +6,7 @@
 #include "cells/cells.h"
 #include "domain/domain.h"
 #include "ghosts/ghosts.h"
+#include "gravity_static/gravity_static.h"
 #include "mesh/mesh.h"
 #include "params/params.h"
 #include "signals/signals.h"
@@ -23,20 +24,21 @@ namespace simulation {
     };
 
     struct Simulation {
-        params::RunParameters parameters;
-        cells::Cells          cells;
-        astro::Sources        sources;
-        signals::Signals      signals;
-        domain::Domain        domain;
-        ghosts::Ghosts        ghosts;
-        mesh::Mesh            mesh;
-        timesteps::TopStep    top;
-        timesteps::Sync       sync{};
-        Snapshots             snapshots{};
-        long long             fluxes         = 0; // of this rank in the top step so far, for the log
-        long long             limited_fluxes = 0; // of these, cut by the flux limiter
-        int                   flux_passes    = 0; // halves of fluxes in the top step so far
-        int                   redone_passes  = 0; // of these, done again with the limiter
+        params::RunParameters         parameters;
+        cells::Cells                  cells;
+        astro::Sources                sources;
+        gravity_static::GravityStatic gravity_static;
+        signals::Signals              signals;
+        domain::Domain                domain;
+        ghosts::Ghosts                ghosts;
+        mesh::Mesh                    mesh;
+        timesteps::TopStep            top;
+        timesteps::Sync               sync{};
+        Snapshots                     snapshots{};
+        long long                     fluxes         = 0; // of this rank in the top step so far, for the log
+        long long                     limited_fluxes = 0; // of these, cut by the flux limiter
+        int                           flux_passes    = 0; // halves of fluxes in the top step so far
+        int                           redone_passes  = 0; // of these, done again with the limiter
         long long first_half_too_much = 0; // cells of this rank that the first half of the fluxes would empty too much
         long long floored_cells       = 0; // with a negative thermal energy set to zero, in the top step so far
         double    floor_energy        = 0.0; // the energy that added

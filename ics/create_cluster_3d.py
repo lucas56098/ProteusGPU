@@ -320,7 +320,7 @@ UnitLength_in_cm = {UL:.8e}
 UnitMass_in_g = {UM:.8e}
 UnitVelocity_in_cm_per_s = {UV:.8e}
 
-# gravity (physical units) — Fournier et al. Table 1
+# gravity (needs GRAVITY_STATIC_NFW, _HERNQUIST, _SMBH; physical units) — Fournier et al. Table 1
 M_NFW = {M_NFW:.6e}
 c_NFW = {C_NFW}
 H0 = {H0}

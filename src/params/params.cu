@@ -32,6 +32,8 @@ namespace params {
             double number(const char* key, double smallest, double largest, const char* meaning);
             long whole_number(const char* key, long smallest, long largest, const char* meaning);
             std::string text(const char* key, const char* meaning);
+            // config::dim numbers, apart by spaces or commas
+            Vec vector(const char* key, const char* meaning);
 
             bool has(const char* key) const { return value_of.count(key) > 0; }
             int n_keys() const { return (int)value_of.size(); }
@@ -46,6 +48,7 @@ namespace params {
         };
 
         void read_astro_parameters(ParameterFile& file, astro::Parameters& astro);
+        void read_gravity_static_parameters(ParameterFile& file, gravity_static::Parameters& gravity);
         std::string trimmed(const std::string& text);
         std::string range_in_words(double smallest, double largest);
 
@@ -90,6 +93,7 @@ namespace params {
                     "vol_ref_cell_size", SMALLEST_POSITIVE, NO_UPPER_END, "the cell size of the volume regularization");
             }
         }
+        if constexpr (config::gravity_static) read_gravity_static_parameters(file, run.gravity_static);
         if constexpr (config::astro_physics) read_astro_parameters(file, run.astro);
 
         file.stop_if_a_key_was_not_read();
@@ -98,6 +102,25 @@ namespace params {
     }
 
     namespace {
+
+        // the field is aligned with a box axis, and the buffer that balances it is periodic along that axis
+        void read_gravity_static_parameters(ParameterFile& file, gravity_static::Parameters& gravity) {
+            if constexpr (!config::gravity_static_axis) return;
+            gravity.acceleration = file.vector("gravity_static_acceleration",
+                                               "the static acceleration in code units, one component per axis");
+            int along            = 0;
+            for (int d = 0; d < config::dim; d++)
+                along += (gravity.acceleration[d] != 0.0);
+            if (along != 1) {
+                logging::stop_run("INPUT: gravity_static_acceleration must have exactly one component other than zero, "
+                                  "it has %d; the field lies along one axis of the box",
+                                  along);
+            }
+            gravity.core = file.number("gravity_static_core",
+                                       SMALLEST_POSITIVE,
+                                       0.5,
+                                       "the half width of the uniform part around the centre, 0.5 for no buffer");
+        }
 
         // only the keys of the switches turned on
         void read_astro_parameters(ParameterFile& file, astro::Parameters& astro) {
@@ -108,7 +131,7 @@ namespace params {
             astro.units.velocity_in_cm_per_s = file.number(
                 "UnitVelocity_in_cm_per_s", SMALLEST_POSITIVE, NO_UPPER_END, "the velocity of the code unit in cm/s");
 
-            if constexpr (config::nfw) {
+            if constexpr (config::gravity_static_nfw) {
                 astro.halo_mass_in_solar_masses =
                     file.number("M_NFW", SMALLEST_POSITIVE, NO_UPPER_END, "the mass of the NFW halo in Msun");
                 astro.halo_concentration =
@@ -116,13 +139,13 @@ namespace params {
                 astro.hubble_constant_in_km_per_s_mpc =
                     file.number("H0", SMALLEST_POSITIVE, NO_UPPER_END, "the Hubble constant in km/s/Mpc");
             }
-            if constexpr (config::hernquist || config::star_feedback) {
+            if constexpr (config::gravity_static_hernquist || config::star_feedback) {
                 astro.galaxy_mass_in_solar_masses =
                     file.number("M_BCG", 0.0, NO_UPPER_END, "the mass of the galaxy in Msun");
                 astro.galaxy_radius_in_kpc =
                     file.number("R_BCG", SMALLEST_POSITIVE, NO_UPPER_END, "the radius of the galaxy in kpc");
             }
-            if constexpr (config::smbh) {
+            if constexpr (config::gravity_static_smbh) {
                 astro.black_hole_mass_in_solar_masses =
                     file.number("M_BH", 0.0, NO_UPPER_END, "the black hole mass in Msun");
                 astro.black_hole_softening_in_kpc = file.number(
@@ -244,6 +267,38 @@ namespace params {
 
         std::string ParameterFile::text(const char* key, const char* meaning) {
             return value(key, meaning);
+        }
+
+        Vec ParameterFile::vector(const char* key, const char* meaning) {
+            std::string text_value = value(key, meaning);
+            for (char& c : text_value)
+                if (c == ',') c = ' ';
+            Vec         result{};
+            const char* at = text_value.c_str();
+            int         n  = 0;
+            while (true) {
+                while (*at == ' ' || *at == '\t')
+                    at++;
+                if (*at == '\0') break;
+                char*        end    = nullptr;
+                const double number = std::strtod(at, &end);
+                if (end == at || n == config::dim || !std::isfinite(number)) {
+                    n = -1;
+                    break;
+                }
+                result[n++] = number;
+                at          = end;
+            }
+            if (n != config::dim) {
+                logging::stop_run("INPUT: %s = %s in %s must be %d numbers; %s is %s",
+                                  key,
+                                  value(key, meaning).c_str(),
+                                  path.c_str(),
+                                  config::dim,
+                                  key,
+                                  meaning);
+            }
+            return result;
         }
 
         const std::string& ParameterFile::value(const char* key, const char* meaning) {

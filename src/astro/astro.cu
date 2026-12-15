@@ -30,8 +30,7 @@ namespace astro {
 
     void Sources::set_up(const Parameters& parameters) {
         if constexpr (!config::astro_physics) return;
-        units     = code_units_of(parameters.units);
-        potential = potential_of(parameters, units);
+        units = code_units_of(parameters.units);
         if constexpr (config::cooling) {
             read_cooling_table(parameters.cooling_table, cooling_table);
             cooling = cooling_of(parameters, units, cooling_table);
@@ -43,9 +42,6 @@ namespace astro {
                        parameters.units.length_in_cm,
                        parameters.units.mass_in_g,
                        parameters.units.velocity_in_cm_per_s);
-        if constexpr (config::nfw || config::hernquist || config::smbh) {
-            logging::print("GRAVITY: static potential enabled");
-        }
         if constexpr (config::star_feedback) logging::print("STARS: SNIa + particle-free SF feedback enabled");
         if constexpr (config::agn) {
             char thermal[64] = "", kinetic[64] = "";
@@ -72,7 +68,7 @@ namespace astro {
     SourcePointers Sources::pointers() const {
         const double accretion_rate = cold_mass_near_the_centre / agn.accretion_time;
         const double power          = agn.efficiency * accretion_rate * agn.speed_of_light_squared;
-        return SourcePointers{potential, cooling, stars, agn, limiters, accretion_rate, power};
+        return SourcePointers{gravity, cooling, stars, agn, limiters, accretion_rate, power};
     }
 
     double Sources::lowest_specific_energy() const {
@@ -190,7 +186,7 @@ namespace astro {
         }
 
         HD void apply_first_half_to_cell(const SourcePointers& of, const Vec& position, double time, CellGas& gas) {
-            if constexpr (config::static_potential) pull(of.potential, position, time, gas);
+            if constexpr (config::gravity_static) pull(of.gravity, position, time, gas);
             if constexpr (config::cooling) cool(of.cooling, time, gas);
             if constexpr (config::star_feedback) let_stars_act(of.stars, position, time, gas);
             if constexpr (config::agn) {
@@ -206,7 +202,7 @@ namespace astro {
             }
             if constexpr (config::star_feedback) let_stars_act(of.stars, position, time, gas);
             if constexpr (config::cooling) cool(of.cooling, time, gas);
-            if constexpr (config::static_potential) pull(of.potential, position, time, gas);
+            if constexpr (config::gravity_static) pull(of.gravity, position, time, gas);
             if constexpr (config::limiters) limit(of.limiters, position, gas);
         }
 
