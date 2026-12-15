@@ -14,7 +14,7 @@ CASES_DIR="$SELF_DIR/mesh"
 
 usage() {
     cat <<'USAGE'
-Usage: tests/mesh_check.sh [options]
+Usage: tests/run_mesh.sh [options]
 
 Runs each case for a few steps and checks the mesh of every snapshot:
 

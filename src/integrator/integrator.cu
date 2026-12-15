@@ -176,7 +176,7 @@ namespace integrator {
             const timesteps::StepPointers at_sync = sim.top.pointers(sim.sync, sim.cells.steps);
 
             {
-                const timers::Scope timer("SOURCES");
+                const timers::Scope          timer("SOURCES");
                 const timesteps::SourceTimes time = sim.top.times_of_sources(
                     timesteps::Half::first, active, sim.cells.steps, sim.cells.source_clock.data());
                 sim.gravity_static.apply_half(time, active, sim.cells.position.data(), state);
@@ -468,7 +468,7 @@ namespace integrator {
             }
 
             {
-                const timers::Scope timer("SOURCES");
+                const timers::Scope          timer("SOURCES");
                 const timesteps::SourceTimes time = sim.top.times_of_sources(
                     timesteps::Half::second, of_sync.active, sim.cells.steps, sim.cells.source_clock.data());
                 sim.gravity_static.apply_half(time, of_sync.active, sim.cells.position.data(), state);

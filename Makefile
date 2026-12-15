@@ -200,15 +200,14 @@ COMPILE = $(CXX) $(CXXFLAGS) $(DEFINES) -Isrc $(HDF5_INCLUDE) -MMD -MP -MF $(@:.
 SOURCES := $(shell find src -name '*.cu')
 OBJECTS := $(patsubst src/%.cu,$(BUILD_DIR)/%.o,$(SOURCES))
 
-# tests: one program test_<module> per folder tests/<module>/
-TEST_MODULES  := $(sort $(notdir $(patsubst %/,%,$(dir $(wildcard tests/*/*.cu)))))
-TEST_PROGRAMS := $(addprefix $(BUILD_DIR)/tests/test_,$(TEST_MODULES))
-TEST_OBJECTS  := $(patsubst tests/%.cu,$(BUILD_DIR)/tests/%.o,$(wildcard tests/*.cu tests/*/*.cu))
-TEST_SHARED   := $(BUILD_DIR)/tests/main.o $(filter-out $(BUILD_DIR)/main.o,$(OBJECTS))
+# tests: one program test_<module> per file tests/unit/test_<module>.cu
+TEST_PROGRAMS := $(patsubst tests/unit/%.cu,$(BUILD_DIR)/tests/%,$(sort $(wildcard tests/unit/test_*.cu)))
+TEST_OBJECTS  := $(patsubst tests/%.cu,$(BUILD_DIR)/tests/%.o,$(wildcard tests/unit/*.cu))
+TEST_SHARED   := $(BUILD_DIR)/tests/unit/main.o $(filter-out $(BUILD_DIR)/main.o,$(OBJECTS))
 
 # to check includes against module table, and clang-format
 CLANG_FORMAT ?= clang-format
-FORMATTED    := $(filter-out tests/doctest.h,$(shell find src tests -name '*.cu' -o -name '*.h'))
+FORMATTED    := $(filter-out tests/unit/doctest.h,$(shell find src tests -name '*.cu' -o -name '*.h'))
 
 # ==========================================================
 # targets
@@ -225,17 +224,14 @@ $(EXEC): $(OBJECTS)
 test: $(TEST_PROGRAMS)
 	@for program in $^; do echo "== $$program"; $$program || exit 1; done
 
-# the link rule of one test program; written out below for every module
-define test_program
-$(BUILD_DIR)/tests/test_$(1): $(patsubst tests/%.cu,$(BUILD_DIR)/tests/%.o,$(wildcard tests/$(1)/*.cu)) $(TEST_SHARED)
-	$$(CXX) $$(LDFLAGS) $$^ $$(HDF5_LIBRARY) -o $$@
-endef
-$(foreach module,$(TEST_MODULES),$(eval $(call test_program,$(module))))
+# one test program: its test file, the test main, and the code
+$(TEST_PROGRAMS): $(BUILD_DIR)/tests/test_%: $(BUILD_DIR)/tests/unit/test_%.o $(TEST_SHARED)
+	$(CXX) $(LDFLAGS) $^ $(HDF5_LIBRARY) -o $@
 
 # the check of src/ must pass
 check:
 	python3 tests/check_dependencies.py src
-	python3 tests/check_dependencies.py --self-test tests/dependencies_bad/src
+	python3 tests/check_dependencies.py --self-test
 	$(CLANG_FORMAT) --dry-run --Werror $(FORMATTED)
 	@echo "format check: every file is formatted"
 
@@ -263,7 +259,7 @@ $(BUILD_DIR)/%.o: src/%.cu $(CONFIG) Makefile
 
 $(BUILD_DIR)/tests/%.o: tests/%.cu $(CONFIG) Makefile
 	@mkdir -p $(dir $@)
-	$(COMPILE) -Itests $(SOURCE_LANG) -c $< -o $@
+	$(COMPILE) -Itests/unit $(SOURCE_LANG) -c $< -o $@
 
 -include $(OBJECTS:.o=.d) $(TEST_OBJECTS:.o=.d)
 

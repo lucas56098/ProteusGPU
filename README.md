@@ -4,19 +4,39 @@
 
 ![Banner](./docs/figures/banner_v6.webp)
 
-PROTEUS is a multi-node GPU-native moving mesh hydrodynamics code.
+PROTEUS is a GPU-native moving mesh compressible (inviscid) hydrodynamics code for multi-node, distributed memory parallel simulations.
 
-It combines the mesh generation of [[Ray et. al 2018]](https://doi.org/10.1145/3272127.3275092) with a moving mesh hydro solver similar to ["AREPO" [Springel 2010]](https://academic.oup.com/mnras/article/401/2/791/1147356) and is optimized for unified memory architectures like NVIDIA's GH200 chips targeting exascale astrophysical applications.
+It supports 2D or 3D, static or moving mesh, on CPU or GPU (both unified and discrete memory). It is parallelized using an OpenMP + MPI hybrid (GPU-aware). It is optimized for unified memory architectures including NVIDIA (Grace Hopper) and GB200 (Grace Blackwell), targeting exascale astrophysical applications.
 
-PROTEUS supports 2D/3D static/moving mesh generation on CPU and GPU (both unified and discrete memory) and is parallelized using an OpenMP + MPI hybrid (GPU-aware).
-
-Additionally to the pure hydro solver there is support for static potential gravity, radiative cooling, a stellar feedback subgrid model as well as a chaotic cold accretion AGN model with thermal and kinetic mode feedback.
+In addition to the hydrodynamics, PROTEUS currently includes some minimal astrophysics: static gravitational potentials, radiative cooling, a stellar feedback subgrid model, and a supermassive black hole accretion and (thermal plus kinetic mode) feedback.
 
 > [!NOTE]
-> The current version is still under active development, so expect rapid changes. Proper documentation will follow eventually.
+> The code is under active development, so expect rapid and breaking changes.
+
+The lead developer of PROTEUS is [Lucas Schleuss](https://github.com/lucas56098), and the project started during a master's thesis supervised by [Dylan Nelson](https://nelson.tng-project.org/), at the Institute of Theoretical Astrophysics, Heidelberg University.
 
 
-This project started during my master's thesis, supervised by [Dylan Nelson](https://nelson.tng-project.org/), at the Institute of Theoretical Astrophysics, Heidelberg University.
+## Getting Started
+
+Dependencies: HDF5, CUDA (for GPU mode)
+
+1. After cloning the repo select your system in `Makefile.systype` (or add your own to the `Makefile`)
+2. Configure compilation flags in a `Config.sh` and build with
+```bash
+make CONFIG=/path/to/Config.sh BUILD_DIR=/path/to/build/ EXEC=/path/to/Proteus
+```
+3. Use a `create.py` script for IC generation and specify simulation parameters in a `param.txt`
+4. Run the simulation with
+```bash
+./Proteus ics/param.txt [restart_flag]
+```
+or using MPI with `mpirun`. If the `restart_flag` is 1, the simulation continues from the last snapshot in `output_directory`.
+
+
+## Documentation
+
+Coming soon...
+
 
 ---
 
@@ -29,7 +49,6 @@ This project started during my master's thesis, supervised by [Dylan Nelson](htt
 - [Getting started](#getting-started)
 - [Roadmap](#roadmap)
 
----
 ## Examples 
 
 A $50^2$ Kelvin-Helmholtz instability on static and moving meshes.<br>
@@ -69,23 +88,6 @@ Weak scaling on JUPITER booster for an acoustic wave test with up to $3600^3$ an
 <img src="./docs/figures/weak_scaling_jupiter.png" alt="Image" width="100%">
 
 ---
-## Getting started
-
-Dependencies: HDF5, CUDA (for GPU mode)
-
-1. After cloning the repo select your system in `Makefile.systype` (or add your own to the `Makefile`)
-2. Configure compilation flags in a `Config.sh` and build with
-```bash
-make CONFIG=/path/to/Config.sh BUILD_DIR=/path/to/build/ EXEC=/path/to/Proteus
-```
-3. Use a `create.py` script for IC generation and specify simulation parameters in a `param.txt`
-4. Run the simulation with
-```bash
-./Proteus ics/param.txt [restart_flag]
-```
-or using MPI with `mpirun`. If the `restart_flag` is 1, the simulation continues from the last snapshot in `output_directory`.
-
----
 
 ## Roadmap
 
@@ -97,7 +99,7 @@ or using MPI with `mpirun`. If the `restart_flag` is 1, the simulation continues
 * <span style = 'color:green'>v0.6 - GPU initial port (moving mesh hydro)</span>
 * <span style = 'color:green'>v0.7 - single GPU optimization</span>
 * <span style = 'color:green'>v0.8 - multi-GPU (distributed memory, MPI)</span>
-* v0.9 - multi-GPU optimization
-* v1.0 - support for inhomogenous particle distributions
+* <span style = 'color:green'>v0.9 - multi-GPU optimization</span>
+* <span style = 'color:green'>v1.0 - support for inhomogenous particle distributions</span>
+* v1.1 - tbd
 
-additionally we plan to add more physics modules

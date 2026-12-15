@@ -1,15 +1,15 @@
 #!/usr/bin/env bash
-# Builds Proteus and runs its tests once for every line of tests/build_configs.txt, each in its own build folder.
+# Builds Proteus and runs its tests once for every line of tests/builds/configs.txt, each in its own build folder.
 #
-#   tests/build_matrix.sh          every line
-#   tests/build_matrix.sh --cpu    only the lines without CUDA, for machines without a GPU
+#   tests/run_builds.sh          every line
+#   tests/run_builds.sh --cpu    only the lines without CUDA, for machines without a GPU
 #
 # A configuration fails if the build or a test fails, or if any warning shows up. Exits with 1 if one fails.
 
 set -uo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-CONFIGS="$ROOT/tests/build_configs.txt"
+CONFIGS="$ROOT/tests/builds/configs.txt"
 WORK="$(mktemp -d)"
 trap 'rm -rf "$WORK"' EXIT
 

@@ -35,4 +35,4 @@ jobs:
           sudo apt-get install -y openmpi-bin libopenmpi-dev libhdf5-dev libhdf5-openmpi-dev
 
       - name: Build and test every configuration without CUDA
-        run: tests/build_matrix.sh --cpu
+        run: tests/run_builds.sh --cpu

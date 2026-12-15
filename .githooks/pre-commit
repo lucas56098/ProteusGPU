@@ -11,7 +11,7 @@ if ! command -v "$CLANG_FORMAT" > /dev/null; then
 fi
 
 unformatted=""
-for file in $(git diff --cached --name-only --diff-filter=ACM -- '*.cu' '*.h' ':!tests/doctest.h'); do
+for file in $(git diff --cached --name-only --diff-filter=ACM -- '*.cu' '*.h' ':!tests/unit/doctest.h'); do
     if ! git show ":$file" | "$CLANG_FORMAT" --assume-filename="$file" --dry-run --Werror > /dev/null 2>&1; then
         unformatted="$unformatted $file"
     fi

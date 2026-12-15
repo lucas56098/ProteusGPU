@@ -3,8 +3,8 @@
 
     check_dependencies.py <src dir>
         exits with 1 if any include breaks a rule
-    check_dependencies.py --self-test <src dir>
-        exits with 1 unless the errors found are exactly the lines marked "// forbidden"
+    check_dependencies.py --self-test
+        exits with 1 unless the rules give the expected result for every case of SELF_TEST_CASES
 
 Rules, for a file of module m (its folder under src/; files directly in src/ belong to main):
     "m/..."         allowed
@@ -20,10 +20,10 @@ module above in the table. A module may only use modules that come before it, so
 
 import re
 import sys
+import tempfile
 from pathlib import Path
 
 INCLUDE = re.compile(r'^\s*#\s*include\s*"([^"]+)"')
-FORBIDDEN_MARK = "// forbidden"
 
 # the modules from the bottom up: layer, module, what it may use
 MODULE_TABLE = [
@@ -63,17 +63,14 @@ MODULE_TABLE = [
 
 def main():
     args = sys.argv[1:]
-    self_test = args[:1] == ["--self-test"]
-    if self_test:
-        args = args[1:]
     if len(args) != 1:
         sys.exit(__doc__)
-    src = Path(args[0])
 
     may_use = read_module_table()
-    errors = check_includes(src, may_use)
-
-    ok = check_self_test(src, errors) if self_test else report(errors)
+    if args[0] == "--self-test":
+        ok = self_test(may_use)
+    else:
+        ok = report(check_includes(Path(args[0]), may_use))
     sys.exit(0 if ok else 1)
 
 
@@ -189,22 +186,56 @@ def report(errors):
     return not errors
 
 
-def check_self_test(src, errors):
-    """True if the errors are exactly the lines marked // forbidden."""
-    marked = set()
-    for path in sorted(p for p in src.rglob("*") if p.suffix in (".cu", ".h")):
-        for number, line in enumerate(path.read_text().splitlines(), start=1):
-            if FORBIDDEN_MARK in line:
-                marked.add((path, number))
-    found = {(path, number) for path, number, _ in errors}
+# ==========================================================
+# the self-test
+# ==========================================================
 
-    for path, number in sorted(marked - found):
-        print(f"{path}:{number}: marked forbidden, but the check did not find it")
-    for path, number in sorted(found - marked):
-        print(f"{path}:{number}: found by the check, but not marked forbidden")
-    if marked == found:
-        print(f"dependency check self-test: all {len(marked)} forbidden includes found, nothing else")
-    return marked == found
+# (module of the including file, the include, a part of the expected error or None if it is allowed)
+SELF_TEST_CASES = [
+    ("cells", "hydro/hydro.h", None),
+    ("cells", "timesteps/timesteps.h", None),
+    ("cells", "integrator/integrator.h", "cells may not use integrator"),
+    ("math", "config/config.h", None),
+    ("math", "device/device.h", "math may not use device"),
+    ("gas", "math/math.h", None),
+    ("gas", "../math/math.h", 'a path with "../"'),
+    ("main", "integrator/integrator.h", None),
+    ("main", "nothing/nothing.h", "nothing is not a module of the table"),
+    ("ngbtree", "device/device.h", None),
+    ("ngbtree", "math/math.h", None),  # only through keys
+    ("ngbtree", "ngbtree/anything.h", None),  # its own module
+    ("ngbtree", "device/memory.h", 'only the public header "device/device.h"'),
+    ("ngbtree", "tree.h", None),  # exists in the folder below
+    ("ngbtree", "missing.h", "not a header in the folder"),
+    ("ngbtree", "search.cu", "a .cu file"),
+]
+
+
+def self_test(may_use):
+    """True if every case of SELF_TEST_CASES gives its expected result, and a folder outside the table is found."""
+    failures = []
+    with tempfile.TemporaryDirectory() as tmp:
+        src = Path(tmp)
+        for header in ("ngbtree/tree.h", "extra/extra.h"):
+            (src / header).parent.mkdir()
+            (src / header).write_text("#pragma once\n")
+
+        for module, target, expected in SELF_TEST_CASES:
+            message = include_error(target, src / module / "file.cu", module, may_use)
+            if expected is None and message is not None:
+                failures.append(f'{module} including "{target}": expected no error, got: {message}')
+            elif expected is not None and (message is None or expected not in message):
+                failures.append(f'{module} including "{target}": expected "{expected}", got: {message}')
+
+        folders = [module_of(path, src) for path, _, _ in check_includes(src, may_use)]
+        if folders != ["extra"]:
+            failures.append(f"a tree with the folders ngbtree and extra: expected an error for extra only, got {folders}")
+
+    for failure in failures:
+        print(failure)
+    if not failures:
+        print(f"dependency check self-test: all {len(SELF_TEST_CASES) + 1} cases give the expected result")
+    return not failures
 
 
 if __name__ == "__main__":

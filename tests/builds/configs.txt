@@ -1,5 +1,5 @@
 # One configuration per line: a name, then the switches of Config.sh it turns on.
-# tests/build_matrix.sh builds and tests each one.
+# tests/run_builds.sh builds and tests each one.
 
 2d_cpu                        dim_2D
 2d_cpu_mpi                    dim_2D USE_MPI

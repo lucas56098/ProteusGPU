@@ -2,7 +2,7 @@
 
 // Static external gravity, with the master switch GRAVITY_STATIC.
 // At compile time, any of following fields can be switched on, and they are additive:
-// 
+//
 //   GRAVITY_STATIC_AXIS       a field along one axis of the box (implemented below), needs no ASTRO_PHYSICS
 
 //   GRAVITY_STATIC_NFW        an NFW halo,            M_NFW, c_NFW, H0          (needs ASTRO_PHYSICS)

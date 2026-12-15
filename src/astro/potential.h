@@ -1,6 +1,6 @@
 #pragma once
 
-// The static gravitational potentials: an NFW halo, a Hernquist galaxy and a softened black hole, 
+// The static gravitational potentials: an NFW halo, a Hernquist galaxy and a softened black hole,
 // all at the middle of the box. gravity_static holds the fields, and ASTRO_PHYSICS turns
 // their parameters into code units and applies them with its other sources.
 
@@ -12,7 +12,7 @@
 
 namespace astro {
 
-    // the velocity gets the static gravity over the time; the internal energy is constant, so the total energy changes 
+    // the velocity gets the static gravity over the time; the internal energy is constant, so the total energy changes
     // by the kinetic energy
     HD inline void pull(const gravity_static::Field& field, const Vec& position, double time, CellGas& gas) {
         const double kinetic_before = 0.5 * gas.density * norm2(gas.velocity);

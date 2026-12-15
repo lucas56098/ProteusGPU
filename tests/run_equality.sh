@@ -5,12 +5,12 @@
 # snapshot halfway of the reference, on the CPU and with MPI on 3 ranks. Every build has a moving mesh and individual
 # timesteps.
 #
-#   tests/bitwise_equality.sh               every case
-#   tests/bitwise_equality.sh --cpu         without the GPU runs, for machines without a GPU
-#   tests/bitwise_equality.sh --no-mpi      without the MPI runs, for machines without MPI and parallel HDF5
-#   tests/bitwise_equality.sh --only sod2d  one case
-#   tests/bitwise_equality.sh --keep        keeps the builds, initial conditions and snapshots, and says where
-#   tests/bitwise_equality.sh --switch ENABLE_PROFILING   every build also with this Config.sh switch
+#   tests/run_equality.sh               every case
+#   tests/run_equality.sh --cpu         without the GPU runs, for machines without a GPU
+#   tests/run_equality.sh --no-mpi      without the MPI runs, for machines without MPI and parallel HDF5
+#   tests/run_equality.sh --only sod2d  one case
+#   tests/run_equality.sh --keep        keeps the builds, initial conditions and snapshots, and says where
+#   tests/run_equality.sh --switch ENABLE_PROFILING   every build also with this Config.sh switch
 #
 # A case is a folder with case.sh, which sets CASE_DESC, CASE_DIM, CASE_N, CASE_TIME_END and CASE_IC, and may set
 # CASE_SWITCHES, more Config.sh switches for its builds, and CASE_PARAMETERS, more lines of param.txt. compare.py
