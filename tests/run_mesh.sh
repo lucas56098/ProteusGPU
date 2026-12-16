@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Proteus mesh check
 #
-# Runs each case for a few steps with OUTPUT_DEBUG and checks the mesh in every snapshot
+# Runs each case for a few steps with output_debug and checks the mesh in every snapshot
 # against its invariants and against scipy.spatial.Voronoi of the same seeds. The hydro
 # suites only see a wrong mesh through the flow it produces; this one looks at the cells.
 # Every build has a moving mesh and individual timesteps.
@@ -27,7 +27,7 @@ Runs each case for a few steps and checks the mesh of every snapshot:
 
 Each case runs in every launch configuration, on the CPU and on the GPU:
 
-  serial       built without USE_MPI
+  serial       built without use_mpi
   mpi2         mpirun -np 2
   mpi4         mpirun -np 4
   mpi9         mpirun -np 9, 2D cases only, CPU only: small domains with ghosts from many ranks
@@ -41,7 +41,8 @@ Options:
   -h, --help       show this message
 
 To add a case, create tests/mesh/<name>/ with a case.sh setting CASE_DESC, CASE_DIM,
-CASE_FLAGS, CASE_N, CASE_TIME_END and CASE_IC. The runner needs no edit. Seeds on a lattice
+CASE_FLAGS (more compile-time options, key or key=value), CASE_N, CASE_TIME_END and CASE_IC.
+The runner needs no edit. Seeds on a lattice
 are fine: their degenerate cells get faces of zero size, which the face comparison leaves out.
 
 Exit status is non-zero if any check fails. Configurations needing a capability this
@@ -93,7 +94,7 @@ CAP_HDF5_MPI=no
 for d in /usr/include/hdf5/openmpi /opt/homebrew/opt/hdf5-mpi/include "${HDF5_HOME:-}/include"; do
     [ -f "$d/hdf5.h" ] && CAP_HDF5_MPI=yes && break
 done
-[ "$CAP_HDF5_MPI" = no ] && CAP_MPI=no   # USE_MPI needs parallel HDF5 to read the IC
+[ "$CAP_HDF5_MPI" = no ] && CAP_MPI=no   # use_mpi needs parallel HDF5 to read the IC
 
 # config spec: "label ranks use_mpi scope threads"; scope all = every case and backend,
 # 2dcpu = 2D cases on the CPU only
@@ -152,25 +153,25 @@ trap cleanup EXIT
 # ============================================================
 # Builds, shared across cases
 # ============================================================
+build_key() {   # dim backend use_mpi flags -> the name of the build
+    printf '%sd_%s_mpi%s_%s' "$1" "$2" "$3" "$(echo "$4" | tr ' =.' '___')"
+}
+
+# the build's config file $WORK/config_<key>.toml holds its options; the runs start their config files with it
 build_for() {   # dim backend use_mpi flags -> prints exec path, or nothing on failure
-    local dim="$1" backend="$2" use_mpi="$3" flags="$4" key dir cfg
-    key="${dim}d_${backend}_mpi${use_mpi}_$(echo "$flags" | tr ' ' '_')"
+    local dim="$1" backend="$2" use_mpi="$3" flags="$4" key dir cfg options
+    key="$(build_key "$dim" "$backend" "$use_mpi" "$flags")"
     dir="$WORK/build_$key"
     [ -e "$dir/failed" ] && return 1
     if [ -x "$dir/Proteus" ]; then printf '%s' "$dir/Proteus"; return 0; fi
-    cfg="$WORK/config_$key.sh"
-    {
-        printf 'dim_%sD\n' "$dim"
-        [ "$backend" = gpu ] && printf 'CUDA\n'
-        printf 'USE_OPENMP\n'
-        printf 'MOVING_MESH\n'
-        printf 'INDIVIDUAL_TIMESTEPS\n'
-        printf 'OUTPUT_DEBUG\n'
-        [ "$use_mpi" -eq 1 ] && printf 'USE_MPI\n'
-        for f in $flags; do printf '%s\n' "$f"; done
-    } > "$cfg"
-    if timeout 2400 make -s "CONFIG=$cfg" \
-            "BUILD_DIR=$dir" "EXEC=$dir/Proteus" >"$WORK/build_$key.log" 2>&1 \
+    cfg="$WORK/config_$key.toml"
+    options="dim=$dim use_openmp moving_mesh individual_timesteps output_debug $flags"
+    [ "$backend" = gpu ] && options="$options cuda"
+    [ "$use_mpi" -eq 1 ] && options="$options use_mpi"
+    # shellcheck disable=SC2086
+    if python3 "$REPO/src/config/config_options.py" --tables $options > "$cfg" 2>"$WORK/build_$key.log" \
+            && timeout 2400 make -s "CONFIG=$cfg" \
+            "BUILD_DIR=$dir" "EXEC=$dir/Proteus" >>"$WORK/build_$key.log" 2>&1 \
             && [ -x "$dir/Proteus" ]; then
         printf '%s' "$dir/Proteus"
         return 0
@@ -215,21 +216,25 @@ for case_name in "${CASES[@]}"; do
             start=$SECONDS
 
             exe="$(build_for "$CASE_DIM" "$backend" "$g_mpi" "$CASE_FLAGS")"
+            key="$(build_key "$CASE_DIM" "$backend" "$g_mpi" "$CASE_FLAGS")"
             if [ -z "$exe" ]; then
-                key="${CASE_DIM}d_${backend}_mpi${g_mpi}_$(echo "$CASE_FLAGS" | tr ' ' '_')"
                 tail -4 "$WORK/build_$key.log" > "$why" 2>/dev/null
                 fail "$case_name" "$label" "$why" "build"
                 continue
             fi
 
-            # two snapshots: the first mesh, and the one after the last step
-            printf 'ic_file = %s\noutput_directory = %s/\ntime_end = %s\noutput_dt = %s\nCFL_frac = 0.3\nmemory_limit_in_gb = 2\n' \
-                "$ic" "$out" "$CASE_TIME_END" "$CASE_TIME_END" > "$out/param.txt"
+            # the options of the build, then two snapshots: the first mesh, and the one after the last step
+            {
+                cat "$WORK/config_$key.toml"
+                printf '[run]\nic_file = "%s"\noutput_directory = "%s/"\ntime_end = %s\noutput_dt = %s\n' \
+                    "$ic" "$out" "$CASE_TIME_END" "$CASE_TIME_END"
+                printf 'memory_limit_in_gb = 2\n\n[hydro]\nCFL_frac = 0.3\n'
+            } > "$out/config.toml"
 
             if [ "$g_mpi" -eq 1 ]; then
-                launch=(mpirun --oversubscribe --bind-to none -np "$g_ranks" "$exe" "$out/param.txt")
+                launch=(mpirun --oversubscribe --bind-to none -np "$g_ranks" "$exe" "$out/config.toml")
             else
-                launch=("$exe" "$out/param.txt")
+                launch=("$exe" "$out/config.toml")
             fi
             if ! OMP_NUM_THREADS="$g_threads" timeout 1800 "${launch[@]}" >"$out/run.log" 2>&1; then
                 tail -4 "$out/run.log" > "$why"

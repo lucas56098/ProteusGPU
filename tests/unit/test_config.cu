@@ -1,15 +1,10 @@
-// config: every constexpr flag matches its switch in Config.sh.
+// config: every constexpr flag matches its option in the config file, the macro config_options.py made of it.
 
 #include "config/config.h"
 #include "doctest.h"
 
-TEST_CASE("config::dim matches dim_2D or dim_3D") {
-#ifdef dim_2D
-    CHECK(config::dim == 2);
-#endif
-#ifdef dim_3D
-    CHECK(config::dim == 3);
-#endif
+TEST_CASE("config::dim matches DIM") {
+    CHECK(config::dim == DIM);
 }
 
 TEST_CASE("config::use_gpu matches CUDA") {

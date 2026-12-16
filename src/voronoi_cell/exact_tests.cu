@@ -348,7 +348,7 @@ namespace voronoi_cell {
                 return Q;
             }
 
-#ifdef dim_2D
+#if DIM == 2
 
             static REAL orient2dadapt(const REAL* pa, const REAL* pb, const REAL* pc, REAL detsum) {
                 INEXACT REAL acx, acy, bcx, bcy;
@@ -1958,7 +1958,7 @@ namespace voronoi_cell {
             }
 
             double orient_of(const double* const* p) {
-#ifdef dim_2D
+#if DIM == 2
                 return orient2d(p[0], p[1], p[2]);
 #else
                 return orient3d(p[0], p[1], p[2], p[3]);
@@ -1966,7 +1966,7 @@ namespace voronoi_cell {
             }
 
             double in_sphere_of(const double* const* p, const double* q) {
-#ifdef dim_2D
+#if DIM == 2
                 return incircle(p[0], p[1], p[2], q);
 #else
                 return insphere(p[0], p[1], p[2], p[3], q);
@@ -2083,7 +2083,7 @@ namespace voronoi_cell {
         // x = centre - s solves 2 (p_i - s) . x = |p_i - s|^2; only the division and the shift back to s round
         void circumcentre(const double* const* p, double* out) {
             const double* s = p[0];
-#ifdef dim_2D
+#if DIM == 2
             const Expansion<2> ax = difference(p[1][0], s[0]), ay = difference(p[1][1], s[1]);
             const Expansion<2> bx = difference(p[2][0], s[0]), by = difference(p[2][1], s[1]);
             const auto         la  = ax * ax + ay * ay;

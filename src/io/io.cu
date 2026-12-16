@@ -267,7 +267,7 @@ namespace io {
             const int dimension = header_number<int>(file, path, "dimension");
             if (dimension != config::dim) {
                 logging::stop_run(
-                    "INPUT: %s holds cells in %dD, this build is %dD (Config.sh)", path, dimension, config::dim);
+                    "INPUT: %s holds cells in %dD, this build is %dD ([options] dim)", path, dimension, config::dim);
             }
             return file;
         }

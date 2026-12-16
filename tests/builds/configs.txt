@@ -1,36 +1,36 @@
-# One configuration per line: a name, then the switches of Config.sh it turns on.
+# One configuration per line: a name, then its compile-time options, each key=value or a key alone for key=true.
 # tests/run_builds.sh builds and tests each one.
 
-2d_cpu                        dim_2D
-2d_cpu_mpi                    dim_2D USE_MPI
-2d_cpu_openmp                 dim_2D USE_OPENMP
-2d_cpu_openmp_mpi             dim_2D USE_OPENMP USE_MPI
-2d_gpu                        dim_2D CUDA USE_OPENMP
-2d_gpu_mpi                    dim_2D CUDA USE_OPENMP USE_MPI
+2d_cpu                        dim=2
+2d_cpu_mpi                    dim=2 use_mpi
+2d_cpu_openmp                 dim=2 use_openmp
+2d_cpu_openmp_mpi             dim=2 use_openmp use_mpi
+2d_gpu                        dim=2 cuda use_openmp
+2d_gpu_mpi                    dim=2 cuda use_openmp use_mpi
 
-3d_cpu                        dim_3D
-3d_cpu_mpi                    dim_3D USE_MPI
-3d_cpu_openmp                 dim_3D USE_OPENMP
-3d_cpu_openmp_mpi             dim_3D USE_OPENMP USE_MPI
-3d_gpu                        dim_3D CUDA USE_OPENMP
-3d_gpu_mpi                    dim_3D CUDA USE_OPENMP USE_MPI
+3d_cpu                        dim=3
+3d_cpu_mpi                    dim=3 use_mpi
+3d_cpu_openmp                 dim=3 use_openmp
+3d_cpu_openmp_mpi             dim=3 use_openmp use_mpi
+3d_gpu                        dim=3 cuda use_openmp
+3d_gpu_mpi                    dim=3 cuda use_openmp use_mpi
 
-2d_gpu_fast_math              dim_2D CUDA CUDA_FAST_MATH USE_OPENMP
-3d_gpu_fast_math              dim_3D CUDA CUDA_FAST_MATH USE_OPENMP
+2d_gpu_fast_math              dim=2 cuda cuda_fast_math use_openmp
+3d_gpu_fast_math              dim=3 cuda cuda_fast_math use_openmp
 
-2d_cpu_individual             dim_2D USE_OPENMP INDIVIDUAL_TIMESTEPS
-3d_gpu_mpi_individual         dim_3D CUDA USE_OPENMP USE_MPI INDIVIDUAL_TIMESTEPS
-2d_cpu_moving                 dim_2D USE_OPENMP MOVING_MESH
-3d_gpu_mpi_moving             dim_3D CUDA USE_OPENMP USE_MPI MOVING_MESH
-2d_cpu_moving_individual      dim_2D USE_OPENMP MOVING_MESH INDIVIDUAL_TIMESTEPS
-3d_gpu_mpi_moving_individual  dim_3D CUDA USE_OPENMP USE_MPI MOVING_MESH INDIVIDUAL_TIMESTEPS
-2d_cpu_moving_volume          dim_2D USE_OPENMP MOVING_MESH INDIVIDUAL_TIMESTEPS REGULARIZE_MESH_VOLUME=0.7
-3d_gpu_mpi_moving_volume      dim_3D CUDA USE_OPENMP USE_MPI MOVING_MESH INDIVIDUAL_TIMESTEPS REGULARIZE_MESH_VOLUME=0.7
+2d_cpu_individual             dim=2 use_openmp individual_timesteps
+3d_gpu_mpi_individual         dim=3 cuda use_openmp use_mpi individual_timesteps
+2d_cpu_moving                 dim=2 use_openmp moving_mesh
+3d_gpu_mpi_moving             dim=3 cuda use_openmp use_mpi moving_mesh
+2d_cpu_moving_individual      dim=2 use_openmp moving_mesh individual_timesteps
+3d_gpu_mpi_moving_individual  dim=3 cuda use_openmp use_mpi moving_mesh individual_timesteps
+2d_cpu_moving_volume          dim=2 use_openmp moving_mesh individual_timesteps regularize_mesh_volume=0.7
+3d_gpu_mpi_moving_volume      dim=3 cuda use_openmp use_mpi moving_mesh individual_timesteps regularize_mesh_volume=0.7
 
-2d_cpu_astro                  dim_2D USE_OPENMP ASTRO_PHYSICS GRAVITY_STATIC GRAVITY_STATIC_NFW GRAVITY_STATIC_HERNQUIST GRAVITY_STATIC_SMBH COOLING SF_FEEDBACK AGN_THERMAL AGN_KINETIC LIMITERS
-3d_gpu_mpi_astro_everything   dim_3D CUDA USE_OPENMP USE_MPI MOVING_MESH INDIVIDUAL_TIMESTEPS ASTRO_PHYSICS GRAVITY_STATIC GRAVITY_STATIC_NFW GRAVITY_STATIC_HERNQUIST GRAVITY_STATIC_SMBH COOLING SF_FEEDBACK AGN_THERMAL AGN_KINETIC LIMITERS
-3d_gpu_mpi_gpu_aware          dim_3D CUDA USE_OPENMP USE_MPI GPU_AWARE_MPI
-3d_gpu_mpi_profiling          dim_3D CUDA USE_OPENMP USE_MPI MOVING_MESH INDIVIDUAL_TIMESTEPS ENABLE_PROFILING
+2d_cpu_astro                  dim=2 use_openmp astro_physics gravity_static gravity_static_nfw gravity_static_hernquist gravity_static_smbh cooling sf_feedback agn_thermal agn_kinetic limiters
+3d_gpu_mpi_astro_everything   dim=3 cuda use_openmp use_mpi moving_mesh individual_timesteps astro_physics gravity_static gravity_static_nfw gravity_static_hernquist gravity_static_smbh cooling sf_feedback agn_thermal agn_kinetic limiters
+3d_gpu_mpi_gpu_aware          dim=3 cuda use_openmp use_mpi gpu_aware_mpi
+3d_gpu_mpi_profiling          dim=3 cuda use_openmp use_mpi moving_mesh individual_timesteps enable_profiling
 
-2d_cpu_moving_gravity         dim_2D USE_OPENMP MOVING_MESH GRAVITY_STATIC GRAVITY_STATIC_AXIS
-3d_gpu_individual_gravity     dim_3D CUDA USE_OPENMP INDIVIDUAL_TIMESTEPS GRAVITY_STATIC GRAVITY_STATIC_AXIS
+2d_cpu_moving_gravity         dim=2 use_openmp moving_mesh gravity_static gravity_static_axis
+3d_gpu_individual_gravity     dim=3 cuda use_openmp individual_timesteps gravity_static gravity_static_axis

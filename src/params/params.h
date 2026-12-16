@@ -1,6 +1,6 @@
 #pragma once
 
-// Reads the command line and param.txt, with every parameter of a run defined once.
+// Reads the command line and the config file, with every parameter of a run defined once.
 
 #include "astro/astro.h"
 #include "gravity_static/gravity_static.h"
@@ -22,18 +22,19 @@ namespace params {
         double      reference_cell_size = 0.0; // of the volume regularization; 0 for the mean cell
         long long   most_cells_per_rank = 0; // the rebalancing gives no rank more cells; 0 for no limit
 
-        // with ACOUSTIC_TEST, instead of ic_file: the cells along a side of one wave, and the waves along a side
+        // with acoustic_test, instead of ic_file: the cells along a side of one wave, and the waves along a side
         long acoustic_cells_per_wave = 0;
         long acoustic_waves_per_side = 0;
 
-        // with GRAVITY_STATIC: the static external acceleration, in code units
+        // with gravity_static: the static external acceleration, in code units
         gravity_static::Parameters gravity_static;
 
-        // with ASTRO_PHYSICS: the code units and the sources of the switches turned on
+        // with astro_physics: the code units and the sources of the options turned on
         astro::Parameters astro;
     };
 
-    // reads the command line, <parameter file> [0|1, 1 to restart], and the file; stops the run if anything is wrong
+    // reads the command line, <config file> [0|1, 1 to restart], and the file; stops the run if anything is wrong, or
+    // if the compile-time options of the file are not the ones of this build
     RunParameters read_parameters(int argc, char* argv[]);
 
 } // namespace params

@@ -1,4 +1,4 @@
-// gravity_static: the fields switched on in Config.sh; a test of a field passes trivially when it is off.
+// gravity_static: the fields switched on in the config file; a test of a field passes trivially when it is off.
 
 #include "doctest.h"
 #include "gravity_static/gravity_static.h"

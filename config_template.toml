@@ -1,0 +1,159 @@
+#!/bin/bash # highlighting
+# Reference for all available options and parameters, and the default config file of a run:
+#
+#   make CONFIG=path/to/config.toml      builds for its compile-time options, [build] and [options]
+#   ./Proteus path/to/config.toml        runs with its parameters, every other section
+#
+# make without CONFIG builds with this file, and ./Proteus config_template.toml runs it: the entries without a # are
+# the defaults set. For a run of your own, copy this file and turn entries on and off.
+#
+# [build] and [options] are compiled in: changing them needs a rebuild, and a run stops if its file asks for options
+# the build does not have. Options left out are off, or at the default named. Everything else is read at run time.
+#
+# The files use a subset of TOML: [section] headers, key = value with bare keys, and as values true and false,
+# numbers, "strings" and one-line [arrays]. In this file, "key = value" and "#key = value" are entries (set, or
+# left out) and "# text" a comment; make check holds it in step with the code (src/config/config_options.py --check).
+
+################################################################
+# compile-time: the machine and the build
+################################################################
+
+[build]
+#cuda = true                          # GPU mode, otherwise everything runs on the CPU
+#cuda_fast_math = true                # faster GPU math, no longer bitwise equal to the CPU (needs cuda)
+
+#use_openmp = true                    # multithreading on the CPU
+#use_mpi = true                       # multiprocessing, one GPU per rank
+#gpu_aware_mpi = true                 # MPI sends and receives GPU memory directly (needs cuda and use_mpi, and the
+                                      # right libraries)
+
+enable_profiling = true               # hierarchical timers and profile.hdf5
+#cuda_profiling = true                # the timers show up as named ranges in Nsight Systems (needs cuda and
+                                      # enable_profiling)
+
+################################################################
+# compile-time: the physics and numerics
+################################################################
+
+[options]
+dim = 2                               # 2 or 3 dimensions (required)
+
+#single_step = true                   # exit after the first timesteps, for scaling tests
+#output_debug = true                  # snapshots also hold the mesh geometry and more timestep info
+#acoustic_test = true                 # the initial conditions are the acoustic wave made in the code, no ic_file:
+                                      # see [acoustic_test] (as create_acoustic_wave.py --perturbation 0.05, tiled)
+
+# hydro
+#individual_timesteps = true          # hierarchical individual timestepping, otherwise global adaptive timesteps
+moving_mesh = true                    # the mesh moves with the gas, otherwise it is static
+#regularize_mesh_distance = 0.7       # seeds more than 0.2 cell radii off their centroid move back at up to this
+                                      # many sound speeds (needs moving_mesh; default 0.7)
+#regularize_mesh_face_angle = 0.5     # cells with a face angle above 2.25 are regularized at up to this many sound
+                                      # speeds (needs moving_mesh; default off)
+#regularize_mesh_volume = 0.7         # cells smaller than the reference size ([mesh] vol_ref_cell_size, else the
+                                      # mean cell) move to larger neighbours at up to this many signal speeds (needs
+                                      # moving_mesh; default off)
+#adiabatic_index = 1.4                # of the ideal gas (default 5/3)
+
+# static external gravity: the main switch, with one or more of its fields
+#gravity_static = true                # static external gravity, with one or more of:
+#gravity_static_axis = true           #  - uniform along one box axis, see [gravity_static]
+#gravity_static_nfw = true            #  - NFW halo, radial (needs astro_physics)
+#gravity_static_hernquist = true      #  - Hernquist galaxy, radial (needs astro_physics)
+#gravity_static_smbh = true           #  - softened point mass, e.g. a black hole, radial (needs astro_physics)
+
+# mesh building
+#tree_leaf_points = 8                 # points in a leaf of the neighbour tree, 1 to 15 (default 8)
+#mesh_min_cells_on_gpu = 1000         # lists of fewer cells are built on the CPU, 0 for none (default 1000)
+
+# astrophysics
+#astro_physics = true                 # the main switch of the astrophysical sources: code units in cgs, see [astro]
+#cooling = true                       # radiative cooling from a table, down to a temperature floor
+#sf_feedback = true                   # naive star formation feedback
+#agn_thermal = true                   # chaotic cold accretion onto the black hole, with thermal feedback
+#agn_kinetic = true                   # and with kinetic feedback
+#limiters = true                      # limits on speed and temperature near the centre (removes energy and momentum)
+
+################################################################
+# run-time parameters
+################################################################
+
+[run]
+ic_file = "ics/IC.hdf5"               # the initial conditions, an HDF5 file (required, but not with acoustic_test)
+output_directory = "./output/"        # where the snapshots go (required)
+time_end = 0.1                        # the time the run ends at (required)
+output_dt = 0.01                      # the time between two snapshots (required)
+#write_snapshots = false              # false for only the profile, as for timing runs (default true)
+memory_limit_in_gb = 8                # the memory one rank may use, in GB (required)
+#most_cells_per_rank = 1000000        # the rebalancing gives no rank more cells (default no limit)
+
+[hydro]
+CFL_frac = 0.3                        # the share of its CFL step a cell takes, at most 1 (required)
+
+[mesh]
+#vol_ref_cell_size = 0.01             # the cell size of the volume regularization (with regularize_mesh_volume;
+                                      # default the mean cell)
+
+[acoustic_test]
+#cells_per_wave = 64                  # the cells along a side of one acoustic wave (required with acoustic_test)
+#waves_per_side = 1                   # the acoustic waves along a side of the box (required with acoustic_test)
+
+[gravity_static]
+#acceleration = [0.0, -0.05]          # in code units, one component per axis, exactly one of them not zero
+                                      # (required with gravity_static_axis)
+#core = 0.3                           # the half width of the uniform part around the centre, 0.5 for no buffer
+                                      # (required with gravity_static_axis)
+
+# with astro_physics: only the parameters of the options turned on
+[astro]
+#UnitLength_in_cm = 2.46854206e+24    # the length of the code unit in cm
+#UnitMass_in_g = 1.42957424e+48       # the mass of the code unit in g
+#UnitVelocity_in_cm_per_s = 1.0e+08   # the velocity of the code unit in cm/s
+
+# gravity_static_nfw
+#M_NFW = 6.6e+14                      # the mass of the NFW halo in Msun
+#c_NFW = 5.0                          # the concentration of the NFW halo
+#H0 = 75.1                            # the Hubble constant in km/s/Mpc
+
+# gravity_static_hernquist or sf_feedback
+#M_BCG = 2.4e+11                      # the mass of the galaxy in Msun
+#R_BCG = 10.0                         # the radius of the galaxy in kpc
+
+# gravity_static_smbh
+#M_BH = 4.0e+08                       # the black hole mass in Msun
+#smbh_softening = 0.05                # the softening of the black hole in kpc
+
+# cooling
+#cooling_table = "ics/cooling_table_schure2009.txt"   # temperature in K, rate in erg cm^3/s
+#T_floor = 1.0e4                      # the lowest temperature in K
+
+# sf_feedback
+#Gamma_SNIa = 3.0e-14                 # the supernova Ia rate per year and Msun of stars
+#E_SNIa = 1.0e51                      # the energy of a supernova Ia in erg
+#alpha_SNIa = 1.0e-19                 # the mass the stars lose per time and mass, per s
+#eff_SF = 5.0e-5                      # the share of the rest energy star formation gives as heat
+#n_SF = 1.0e-3                        # the hydrogen density above which stars form, per cm^3
+#T_SF = 4.0e7                         # the temperature below which stars form, in K
+#R_SF = 100.0                         # the radius inside which stars form, in kpc
+
+# sf_feedback, agn_thermal or agn_kinetic
+#R_acc = 30.0                         # the radius of the cold gas the black hole feeds on, in kpc
+
+# agn_thermal or agn_kinetic
+#T_cold_acc = 4.0e7                   # the temperature below which gas feeds the black hole, in K
+#t_acc = 5.0                          # the time over which the cold gas falls in, in Myr
+#eta_agn = 0.01                       # the share of the rest energy that comes back out
+#R_T = 30.0                           # the radius of the heated sphere in kpc
+#f_T = 0.25                           # the share of the feedback as heat
+
+# agn_kinetic
+#f_K = 0.75                           # the share of the feedback in the jets
+#R_jet = 20.0                         # the radius of a jet in kpc
+#h_jet = 30.0                         # the height of the zone of a jet in kpc
+#L_jet = 10.0                         # the distance of a jet from the centre in kpc
+#v_cap = 0.05                         # the largest speed in a jet, in speeds of light
+
+# limiters
+#R_lim = 50.0                         # the radius of the limiters in kpc
+#T_max_lim = 1.0e9                    # the highest temperature there, in K
+#v_cap_lim = 0.05                     # the largest speed there, in speeds of light

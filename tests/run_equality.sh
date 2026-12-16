@@ -10,10 +10,11 @@
 #   tests/run_equality.sh --no-mpi      without the MPI runs, for machines without MPI and parallel HDF5
 #   tests/run_equality.sh --only sod2d  one case
 #   tests/run_equality.sh --keep        keeps the builds, initial conditions and snapshots, and says where
-#   tests/run_equality.sh --switch ENABLE_PROFILING   every build also with this Config.sh switch
+#   tests/run_equality.sh --switch enable_profiling   every build also with this option (key or key=value)
 #
 # A case is a folder with case.sh, which sets CASE_DESC, CASE_DIM, CASE_N, CASE_TIME_END and CASE_IC, and may set
-# CASE_SWITCHES, more Config.sh switches for its builds, and CASE_PARAMETERS, more lines of param.txt. compare.py
+# CASE_OPTIONS, more compile-time options for its builds (key or key=value), and CASE_PARAMETERS, more sections of
+# the config file of its runs. compare.py
 # compares every dataset and attribute of every snapshot with those of the reference, the cells matched by their id.
 # Exits with 1 if a run fails or differs.
 
@@ -55,25 +56,28 @@ if [ $with_mpi = 1 ]; then
     runs="$runs restart_mpi_cpu_3:mpi_cpu:3:2"
 fi
 
-# the executable for a dimension and a build, made once into its own folder; prints its path. The snapshots hold the
-# mesh, so that its volumes and faces are compared too
-executable() {
+# the name of the build for a dimension and a build of the runs, with the options of the case
+build_name() {
     local tag
-    tag="$(echo $CASE_SWITCHES | tr ' ' '_' | tr 'A-Z' 'a-z')"
-    local name="${1}d_$2${tag:+_$tag}"
+    tag="$(echo $CASE_OPTIONS | tr ' =.' '___')"
+    echo "${1}d_$2${tag:+_$tag}"
+}
+
+# the executable for a dimension and a build, made once into its own folder from the config file
+# $WORK/<build name>.toml, which holds its options; prints its path. The snapshots hold the mesh, so that its volumes
+# and faces are compared too
+executable() {
+    local name
+    name="$(build_name "$1" "$2")"
     if [ ! -x "$WORK/build_$name/Proteus" ]; then
-        {
-            echo "dim_${1}D"
-            [[ "$2" == *gpu ]] && echo CUDA
-            echo USE_OPENMP
-            [[ "$2" == mpi_* ]] && echo USE_MPI
-            echo MOVING_MESH
-            echo INDIVIDUAL_TIMESTEPS
-            echo OUTPUT_DEBUG
-            for switch in $switches $CASE_SWITCHES; do echo "$switch"; done
-        } > "$WORK/$name.sh"
-        make -C "$ROOT" -s CONFIG="$WORK/$name.sh" BUILD_DIR="$WORK/build_$name" EXEC="$WORK/build_$name/Proteus" \
-            < /dev/null > "$WORK/build_$name.log" 2>&1 || return 1
+        local options="dim=$1 use_openmp moving_mesh individual_timesteps output_debug $switches $CASE_OPTIONS"
+        [[ "$2" == *gpu ]] && options="$options cuda"
+        [[ "$2" == mpi_* ]] && options="$options use_mpi"
+        # shellcheck disable=SC2086
+        python3 "$ROOT/src/config/config_options.py" --tables $options > "$WORK/$name.toml" \
+            2> "$WORK/build_$name.log" || return 1
+        make -C "$ROOT" -s CONFIG="$WORK/$name.toml" BUILD_DIR="$WORK/build_$name" EXEC="$WORK/build_$name/Proteus" \
+            < /dev/null >> "$WORK/build_$name.log" 2>&1 || return 1
     fi
     echo "$WORK/build_$name/Proteus"
 }
@@ -84,7 +88,7 @@ for case_folder in "$CASES"/*/; do
     case_name="$(basename "$case_folder")"
     [ -f "$case_folder/case.sh" ] || continue
     [ -n "$only" ] && [ "$case_name" != "$only" ] && continue
-    CASE_SWITCHES=""
+    CASE_OPTIONS=""
     CASE_PARAMETERS=""
     . "$case_folder/case.sh"
     echo "$case_name: $CASE_DESC"
@@ -108,10 +112,6 @@ for case_folder in "$CASES"/*/; do
 
         # three snapshots: at the start, halfway and at the end
         half_time=$(awk -v t="$CASE_TIME_END" 'BEGIN { printf "%.17g", t / 2 }')
-        printf 'ic_file = %s\noutput_directory = %s/\ntime_end = %s\noutput_dt = %s\nCFL_frac = 0.3\n' \
-            "$ic" "$out" "$CASE_TIME_END" "$half_time" > "$out/param.txt"
-        printf 'memory_limit_in_gb = 1\n' >> "$out/param.txt"
-        [ -n "$CASE_PARAMETERS" ] && printf '%s\n' "$CASE_PARAMETERS" >> "$out/param.txt"
 
         # a restart starts in a folder with the snapshots of the reference up to the one halfway
         restart=()
@@ -124,8 +124,18 @@ for case_folder in "$CASES"/*/; do
         [ "$n_ranks" -gt 0 ] && launch=(mpirun --oversubscribe -x OMP_NUM_THREADS -np "$n_ranks")
         if ! exe="$(executable "$CASE_DIM" "$build")"; then
             problem="the build, see the build logs in $WORK"
-        elif ! OMP_NUM_THREADS=$n_threads ${launch[@]+"${launch[@]}"} "$exe" "$out/param.txt" ${restart[@]+"${restart[@]}"} \
-            > "$out/run.log" 2>&1; then
+        # the config file of the run: the options of its build, then its parameters
+        elif ! {
+            cat "$WORK/$(build_name "$CASE_DIM" "$build").toml"
+            printf '[run]\nic_file = "%s"\noutput_directory = "%s/"\ntime_end = %s\noutput_dt = %s\n' \
+                "$ic" "$out" "$CASE_TIME_END" "$half_time"
+            printf 'memory_limit_in_gb = 1\n\n[hydro]\nCFL_frac = 0.3\n'
+            [ -n "$CASE_PARAMETERS" ] && printf '\n%s\n' "$CASE_PARAMETERS"
+            true
+        } > "$out/config.toml"; then
+            problem="the config file of the run"
+        elif ! OMP_NUM_THREADS=$n_threads ${launch[@]+"${launch[@]}"} "$exe" "$out/config.toml" \
+            ${restart[@]+"${restart[@]}"} > "$out/run.log" 2>&1; then
             problem="the run, see $out/run.log"
         elif [ -z "$reference" ]; then
             reference="$out"

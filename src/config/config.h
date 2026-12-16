@@ -1,37 +1,39 @@
 #pragma once
 
-// The ifdef switches of Config.sh as constexpr flags.
+// The compile-time options of the config file, [build] and [options], as constexpr flags. config_options.py turns
+// each option into a macro of its name in capitals, in config_options.h, which the Makefile includes ahead of every
+// file: true defines it, a number defines it to that number.
 
-#if defined(dim_2D) == defined(dim_3D)
-#error "CONFIG: switch on exactly one of dim_2D and dim_3D"
+#if !defined(DIM) || (DIM != 2 && DIM != 3)
+#error "CONFIG: [options] dim must be 2 or 3"
 #endif
 
 #if defined(GPU_AWARE_MPI) && !(defined(CUDA) && defined(USE_MPI))
-#error "CONFIG: GPU_AWARE_MPI needs CUDA and USE_MPI"
+#error "CONFIG: gpu_aware_mpi needs cuda and use_mpi"
 #endif
 
 #if (defined(REGULARIZE_MESH_DISTANCE) || defined(REGULARIZE_MESH_FACE_ANGLE) || defined(REGULARIZE_MESH_VOLUME)) &&   \
     !defined(MOVING_MESH)
-#error "CONFIG: REGULARIZE_MESH_DISTANCE, REGULARIZE_MESH_FACE_ANGLE and REGULARIZE_MESH_VOLUME need MOVING_MESH"
+#error "CONFIG: regularize_mesh_distance, regularize_mesh_face_angle and regularize_mesh_volume need moving_mesh"
 #endif
 
 #if defined(CUDA_PROFILING) && !(defined(ENABLE_PROFILING) && defined(CUDA))
-#error "CONFIG: CUDA_PROFILING needs ENABLE_PROFILING and CUDA"
+#error "CONFIG: cuda_profiling needs enable_profiling and cuda"
 #endif
 
 #if !defined(ASTRO_PHYSICS) &&                                                                                         \
     (defined(COOLING) || defined(SF_FEEDBACK) || defined(AGN_THERMAL) || defined(AGN_KINETIC) || defined(LIMITERS))
-#error "CONFIG: the astrophysical sources need ASTRO_PHYSICS"
+#error "CONFIG: cooling, sf_feedback, agn_thermal, agn_kinetic and limiters need astro_physics"
 #endif
 
 #if defined(GRAVITY_STATIC) != (defined(GRAVITY_STATIC_AXIS) || defined(GRAVITY_STATIC_NFW) ||                         \
                                 defined(GRAVITY_STATIC_HERNQUIST) || defined(GRAVITY_STATIC_SMBH))
-#error "CONFIG: GRAVITY_STATIC needs at least one of GRAVITY_STATIC_AXIS, _NFW, _HERNQUIST, _SMBH, and they need it"
+#error "CONFIG: gravity_static needs at least one of gravity_static_axis, _nfw, _hernquist, _smbh, and they need it"
 #endif
 
 #if !defined(ASTRO_PHYSICS) &&                                                                                         \
     (defined(GRAVITY_STATIC_NFW) || defined(GRAVITY_STATIC_HERNQUIST) || defined(GRAVITY_STATIC_SMBH))
-#error "CONFIG: GRAVITY_STATIC_NFW, _HERNQUIST and _SMBH need ASTRO_PHYSICS, for the units of their parameters"
+#error "CONFIG: gravity_static_nfw, _hernquist and _smbh need astro_physics, for the units of their parameters"
 #endif
 
 // HD marks a function that can be called on the CPU and GPU
@@ -43,11 +45,7 @@
 
 namespace config {
 
-#ifdef dim_2D
-    constexpr int dim = 2;
-#else
-    constexpr int dim = 3;
-#endif
+    constexpr int dim = DIM;
 
 #ifdef CUDA
     constexpr bool use_gpu = true;

@@ -33,8 +33,6 @@ improving_the_output.md
 *.txt
 !README.md
 !AI-USAGE.md
-!Config.sh
-!ics/param.txt
 !ics/cooling_table_*.txt
 !tests/*.sh
 !tests/*.txt

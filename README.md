@@ -21,16 +21,18 @@ The lead developer of PROTEUS is [Lucas Schleuss](https://github.com/lucas56098)
 Dependencies: HDF5, CUDA (for GPU mode)
 
 1. After cloning the repo select your system in `Makefile.systype` (or add your own to the `Makefile`)
-2. Configure compilation flags in a `Config.sh` and build with
+2. Set up a run with a configuration file: both compile-time options and run-time parameters.
+ `config_template.toml` lists every option and parameter, so you can copy and then modify.
 ```bash
-make CONFIG=/path/to/Config.sh BUILD_DIR=/path/to/build/ EXEC=/path/to/Proteus
+cp template_config.toml config.toml
+make CONFIG=config.toml
 ```
-3. Use a `create.py` script for IC generation and specify simulation parameters in a `param.txt`
-4. Run the simulation with
+3. Use a `create.py` script in `ics/` for IC generation, and point `ic_file` in `[run]` at it
+4. Run the simulation with the same config file
 ```bash
-./Proteus ics/param.txt [restart_flag]
+./Proteus config.toml
 ```
-or using MPI with `mpirun`. If the `restart_flag` is 1, the simulation continues from the last snapshot in `output_directory`.
+or using MPI with e.g. `mpirun ./Proteus config.toml` or `srun ./Proteus config.toml` with SLURM.
 
 
 ## Documentation

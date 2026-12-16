@@ -6,8 +6,10 @@ CASE_DIM=3
 CASE_N=12
 CASE_TIME_END=0.004
 CASE_IC="ics/create_cluster_3d.py --n_side_center 24 --refine_radius_kpc 100 --n_side_outer 0 --param /dev/null"
-CASE_SWITCHES="ASTRO_PHYSICS GRAVITY_STATIC GRAVITY_STATIC_NFW GRAVITY_STATIC_HERNQUIST GRAVITY_STATIC_SMBH COOLING SF_FEEDBACK AGN_THERMAL AGN_KINETIC LIMITERS"
-CASE_PARAMETERS="UnitLength_in_cm = 2.46854206e+24
+CASE_OPTIONS="astro_physics gravity_static gravity_static_nfw gravity_static_hernquist gravity_static_smbh cooling
+sf_feedback agn_thermal agn_kinetic limiters"
+CASE_PARAMETERS="[astro]
+UnitLength_in_cm = 2.46854206e+24
 UnitMass_in_g = 1.42957424e+48
 UnitVelocity_in_cm_per_s = 1.0e+08
 M_NFW = 6.6e+14
@@ -17,7 +19,7 @@ M_BCG = 2.4e+11
 R_BCG = 10.0
 M_BH = 4.0e+08
 smbh_softening = 0.05
-cooling_table = $ROOT/ics/cooling_table_schure2009.txt
+cooling_table = \"$ROOT/ics/cooling_table_schure2009.txt\"
 T_floor = 1.0e4
 Gamma_SNIa = 3.0e-14
 E_SNIa = 1.0e51

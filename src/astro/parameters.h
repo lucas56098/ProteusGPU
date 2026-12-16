@@ -1,6 +1,6 @@
 #pragma once
 
-// The parameters of the astrophysical sources as param.txt gives them.
+// The parameters of the astrophysical sources as the [astro] section of the config file gives them.
 
 #include "astro/units.h"
 
