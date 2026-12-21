@@ -230,8 +230,8 @@ $(TEST_PROGRAMS): $(BUILD_DIR)/tests/test_%: $(BUILD_DIR)/tests/unit/test_%.o $(
 
 # the check of src/ must pass
 check:
-	python3 tests/check_dependencies.py src
-	python3 tests/check_dependencies.py --self-test
+	python3 tests/util/check_dependencies.py src
+	python3 tests/util/check_dependencies.py --self-test
 	$(CLANG_FORMAT) --dry-run --Werror $(FORMATTED)
 	@echo "format check: every file is formatted"
 

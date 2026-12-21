@@ -15,13 +15,16 @@
 # A case is a folder with case.sh, which sets CASE_DESC, CASE_DIM, CASE_N, CASE_TIME_END and CASE_IC, and may set
 # CASE_SWITCHES, more Config.sh switches for its builds, and CASE_PARAMETERS, more lines of param.txt. compare.py
 # compares every dataset and attribute of every snapshot with those of the reference, the cells matched by their id.
-# Exits with 1 if a run fails or differs.
+# Exits with 1 if a run fails or differs. The results go through tests/util/lib.sh, which also records them for a CTRF
+# report; the runs left out (--cpu, --no-mpi) are recorded as skipped.
 
 set -uo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 CASES="$ROOT/tests/equality"
-WORK="$(mktemp -d)"
+. "$ROOT/tests/util/lib.sh"
+result_suite equality
+WORK="$(work_dir equality)" || exit 1
 
 cpu_only=0
 with_mpi=1
@@ -46,21 +49,28 @@ if [ $keep = 1 ]; then trap 'echo "kept in $WORK"' EXIT; else trap 'rm -rf "$WOR
 threads=$(nproc)
 [ "$threads" -gt 8 ] && threads=8
 runs="cpu_t1:cpu:0:1 cpu_t$threads:cpu:0:$threads cpu_again:cpu:0:$threads restart_cpu:cpu:0:$threads"
-[ $cpu_only = 0 ] && runs="$runs gpu_t1:gpu:0:1 gpu_t$threads:gpu:0:$threads"
-if [ $with_mpi = 1 ]; then
-    for n_ranks in 1 2 4 7; do
-        runs="$runs mpi_cpu_$n_ranks:mpi_cpu:$n_ranks:2"
-        [ $cpu_only = 0 ] && runs="$runs mpi_gpu_$n_ranks:mpi_gpu:$n_ranks:2"
-    done
-    runs="$runs restart_mpi_cpu_3:mpi_cpu:3:2"
-fi
+runs="$runs gpu_t1:gpu:0:1 gpu_t$threads:gpu:0:$threads"
+for n_ranks in 1 2 4 7; do
+    runs="$runs mpi_cpu_$n_ranks:mpi_cpu:$n_ranks:2 mpi_gpu_$n_ranks:mpi_gpu:$n_ranks:2"
+done
+runs="$runs restart_mpi_cpu_3:mpi_cpu:3:2"
+
+# why a run is left out, or nothing
+left_out() {
+    [ $cpu_only = 1 ] && [[ "$1" == *gpu ]] && echo "left out with --cpu" && return
+    [ $with_mpi = 0 ] && [[ "$1" == mpi_* ]] && echo "left out with --no-mpi"
+}
 
 # the executable for a dimension and a build, made once into its own folder; prints its path. The snapshots hold the
 # mesh, so that its volumes and faces are compared too
-executable() {
+build_name() {
     local tag
     tag="$(echo $CASE_SWITCHES | tr ' ' '_' | tr 'A-Z' 'a-z')"
-    local name="${1}d_$2${tag:+_$tag}"
+    echo "${1}d_$2${tag:+_$tag}"
+}
+executable() {
+    local name
+    name="$(build_name "$1" "$2")"
     if [ ! -x "$WORK/build_$name/Proteus" ]; then
         {
             echo "dim_${1}D"
@@ -78,8 +88,6 @@ executable() {
     echo "$WORK/build_$name/Proteus"
 }
 
-passed=0
-failed=0
 for case_folder in "$CASES"/*/; do
     case_name="$(basename "$case_folder")"
     [ -f "$case_folder/case.sh" ] || continue
@@ -92,18 +100,25 @@ for case_folder in "$CASES"/*/; do
     ic="$WORK/$case_name/ic.hdf5"
     mkdir -p "$WORK/$case_name"
     if ! python3 "$ROOT"/$CASE_IC --n "$CASE_N" --filename "$ic" > "$WORK/$case_name/ic.log" 2>&1; then
-        echo "  FAIL  the initial conditions, see $WORK/$case_name/ic.log"
-        failed=$((failed + 1))
+        result FAIL "$case_name" "initial conditions" "see $WORK/$case_name/ic.log" "$WORK/$case_name/ic.log"
         trap 'echo "kept in $WORK"' EXIT
         continue
     fi
 
     reference=""
+    no_reference=0
     for run in $runs; do
         IFS=: read -r name build n_ranks n_threads <<< "$run"
+        why="$(left_out "$build")"
+        [ -z "$why" ] && [ $no_reference = 1 ] && why="the reference failed"
+        if [ -n "$why" ]; then
+            result skip "$case_name" "$name" "$why"
+            continue
+        fi
         out="$WORK/$case_name/$name"
         mkdir -p "$out"
         problem=""
+        details=""
         result=""
 
         # three snapshots: at the start, halfway and at the end
@@ -124,9 +139,11 @@ for case_folder in "$CASES"/*/; do
         [ "$n_ranks" -gt 0 ] && launch=(mpirun --oversubscribe -x OMP_NUM_THREADS -np "$n_ranks")
         if ! exe="$(executable "$CASE_DIM" "$build")"; then
             problem="the build, see the build logs in $WORK"
+            details="$WORK/build_$(build_name "$CASE_DIM" "$build").log"
         elif ! OMP_NUM_THREADS=$n_threads ${launch[@]+"${launch[@]}"} "$exe" "$out/param.txt" ${restart[@]+"${restart[@]}"} \
             > "$out/run.log" 2>&1; then
             problem="the run, see $out/run.log"
+            details="$out/run.log"
         elif [ -z "$reference" ]; then
             reference="$out"
             result="the reference"
@@ -136,16 +153,13 @@ for case_folder in "$CASES"/*/; do
 
         # a failure keeps everything, to be looked at
         if [ -z "$problem" ]; then
-            printf '  ok    %-10s %s\n' "$name" "$result"
-            passed=$((passed + 1))
+            result ok "$case_name" "$name" "$result"
         else
-            printf '  FAIL  %-10s %s\n' "$name" "$problem"
-            failed=$((failed + 1))
+            result FAIL "$case_name" "$name" "$problem" "$details"
             trap 'echo "kept in $WORK"' EXIT
-            [ -z "$reference" ] && break
+            [ -z "$reference" ] && no_reference=1
         fi
     done
 done
 
-echo "bitwise equality: $passed passed, $failed failed"
-[ $failed = 0 ]
+result_summary

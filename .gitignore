@@ -37,6 +37,7 @@ improving_the_output.md
 !ics/param.txt
 !ics/cooling_table_*.txt
 !tests/*.sh
+!tests/util/*.sh
 !tests/*.txt
 !tests/convergence/**/*.sh
 !tests/equality/**/*.sh

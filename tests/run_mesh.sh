@@ -4,12 +4,15 @@
 # Runs each case for a few steps with OUTPUT_DEBUG and checks the mesh in every snapshot
 # against its invariants and against scipy.spatial.Voronoi of the same seeds. The hydro
 # suites only see a wrong mesh through the flow it produces; this one looks at the cells.
-# Every build has a moving mesh and individual timesteps.
+# Every build has a moving mesh and individual timesteps. The results go through tests/util/lib.sh,
+# which also records them for a CTRF report; what this machine cannot run is recorded as skipped.
 
 set -uo pipefail
 
 SELF_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO="$(cd "$SELF_DIR/.." && pwd)"
+. "$SELF_DIR/util/lib.sh"
+result_suite mesh
 CASES_DIR="$SELF_DIR/mesh"
 
 usage() {
@@ -82,7 +85,8 @@ done
 have() { command -v "$1" >/dev/null 2>&1; }
 
 if ! python3 -c 'import scipy.spatial, h5py' >/dev/null 2>&1; then
-    printf '\033[33mSKIPPED\033[0m  python3 cannot import scipy.spatial and h5py: the mesh is NOT checked\n'
+    for c in "${CASES[@]}"; do result skip "$c" all "python3 cannot import scipy.spatial and h5py"; done
+    result_summary
     exit 0
 fi
 
@@ -96,27 +100,45 @@ done
 [ "$CAP_HDF5_MPI" = no ] && CAP_MPI=no   # USE_MPI needs parallel HDF5 to read the IC
 
 # config spec: "label ranks use_mpi scope threads"; scope all = every case and backend,
-# 2dcpu = 2D cases on the CPU only
+# 2dcpu = 2D cases on the CPU only. CONFIG_WHY says why a config is left out here, or is empty
 CONFIGS=("serial 1 0 all 2")
-if [ "$CAP_MPI" = yes ]; then
-    for spec in "mpi2 2 1 all 2" "mpi4 4 1 all 2" "mpi9 9 1 2dcpu 1"; do
-        set -- $spec
-        [ "$MAX_RANKS" -gt 0 ] && [ "$2" -gt "$MAX_RANKS" ] && continue
-        timeout 120 mpirun --oversubscribe -np "$2" true >/dev/null 2>&1 && CONFIGS+=("$spec")
-    done
+CONFIG_WHY=("")
+for spec in "mpi2 2 1 all 2" "mpi4 4 1 all 2" "mpi9 9 1 2dcpu 1"; do
+    set -- $spec
+    why=""
+    if [ "$CAP_MPI" = no ]; then
+        why="mpirun or parallel HDF5 missing"
+    elif [ "$MAX_RANKS" -gt 0 ] && [ "$2" -gt "$MAX_RANKS" ]; then
+        why="left out with --max-ranks $MAX_RANKS"
+    elif ! timeout 120 mpirun --oversubscribe -np "$2" true >/dev/null 2>&1; then
+        why="mpirun -np $2 does not run here"
+    fi
+    CONFIGS+=("$spec")
+    CONFIG_WHY+=("$why")
+done
+
+# GPU_WHY says why the GPU is left out, or is empty
+BACKENDS=(cpu gpu)
+GPU_WHY=""
+if [ "$CAP_NVCC" = no ]; then
+    GPU_WHY="nvcc missing"; [ "$NO_CUDA" -eq 1 ] && GPU_WHY="left out with --no-cuda"
 fi
 
-BACKENDS=(cpu)
-[ "$CAP_NVCC" = yes ] && BACKENDS+=(gpu)
+# why config number $1 does not run on backend $2 here, or nothing
+left_out() {
+    if [ -n "${CONFIG_WHY[$1]}" ]; then echo "${CONFIG_WHY[$1]}"
+    elif [ "$2" = gpu ] && [ -n "$GPU_WHY" ]; then echo "$GPU_WHY"
+    fi
+}
 
 printf '\033[1mProteus mesh check\033[0m\n'
 printf '  cases      %s\n' "${CASES[*]}"
-printf '  configs    %s\n' "$(for g in "${CONFIGS[@]}"; do set -- $g; printf '%s ' "$1"; done)"
-printf '  backends   %s\n' "${BACKENDS[*]}"
+runnable_configs="$(for i in "${!CONFIGS[@]}"; do [ -z "${CONFIG_WHY[$i]}" ] && printf '%s ' "${CONFIGS[$i]%% *}"; done)"
+printf '  configs    %s\n' "$runnable_configs"
+printf '  backends   cpu%s\n' "$([ -z "$GPU_WHY" ] && printf ' gpu')"
 printf '\n'
-if [ "$CAP_NVCC" = no ]; then
-    reason="nvcc missing"; [ "$NO_CUDA" -eq 1 ] && reason="--no-cuda"
-    printf '  \033[33m%s: the GPU build is NOT checked\033[0m\n\n' "$reason"
+if [ -n "$GPU_WHY" ]; then
+    printf '  \033[33m%s: the GPU build is NOT checked\033[0m\n\n' "$GPU_WHY"
 fi
 if [ "$CAP_MPI" = no ]; then
     printf '  \033[33mmpirun or parallel HDF5 missing: the MPI mesh is NOT checked\033[0m\n\n'
@@ -136,16 +158,18 @@ if [ "$LIST" -eq 1 ]; then
           printf '  %-12s %-36s dim=%s  n=%s  t_end=%s  flags="%s"\n' \
                  "$c" "$CASE_DESC" "$CASE_DIM" "$CASE_N" "$CASE_TIME_END" "$CASE_FLAGS" )
         c_dim="$( . "$CASES_DIR/$c/case.sh"; printf '%s' "$CASE_DIM" )"
-        for g in "${CONFIGS[@]}"; do
-            set -- $g
-            for b in "${BACKENDS[@]}"; do applies "$4" "$c_dim" "$b" && n_runs=$((n_runs + 1)); done
+        for i in "${!CONFIGS[@]}"; do
+            set -- ${CONFIGS[$i]}
+            for b in "${BACKENDS[@]}"; do
+                applies "$4" "$c_dim" "$b" && [ -z "$(left_out "$i" "$b")" ] && n_runs=$((n_runs + 1))
+            done
         done
     done
     printf '\n  %d case(s): %d runs\n' "${#CASES[@]}" "$n_runs"
     exit 0
 fi
 
-WORK="$(mktemp -d "${TMPDIR:-/tmp}/proteus-mesh.XXXXXX")"
+WORK="$(work_dir mesh)" || exit 1
 cleanup() { if [ "$KEEP" -eq 1 ]; then echo "kept: $WORK"; else rm -rf "$WORK"; fi; }
 trap cleanup EXIT
 
@@ -179,13 +203,10 @@ build_for() {   # dim backend use_mpi flags -> prints exec path, or nothing on f
     return 1
 }
 
-n_pass=0; n_fail=0; n_skip=0
-FAILED=()
-
-fail() {   # case label why-file message
-    printf '\033[31mFAIL\033[0m  %-12s %-11s %s\n' "$1" "$2" "$4"
-    [ -f "$3" ] && sed 's/^/        /' "$3"
-    FAILED+=("$1/$2 ($4)"); n_fail=$((n_fail + 1)); KEEP=1
+# a failure keeps the work folder, to be looked at
+fail() {   # case label details-file message
+    result FAIL "$1" "$2" "$4" "$3"
+    KEEP=1
 }
 
 for case_name in "${CASES[@]}"; do
@@ -197,28 +218,29 @@ for case_name in "${CASES[@]}"; do
     # shellcheck disable=SC2086
     if ! timeout 900 python3 $REPO/$CASE_IC --n "$CASE_N" --filename "$ic" \
             >"$WORK/$case_name/ic.log" 2>&1; then
-        tail -3 "$WORK/$case_name/ic.log" > "$WORK/$case_name/why"
-        fail "$case_name" "" "$WORK/$case_name/why" "IC generation"
+        fail "$case_name" "initial conditions" "$WORK/$case_name/ic.log" "IC generation"
         continue
     fi
 
-    for cfg_spec in "${CONFIGS[@]}"; do
-        set -- $cfg_spec
+    for i in "${!CONFIGS[@]}"; do
+        set -- ${CONFIGS[$i]}
         g_label="$1"; g_ranks="$2"; g_mpi="$3"; g_scope="$4"; g_threads="$5"
 
         for backend in "${BACKENDS[@]}"; do
             applies "$g_scope" "$CASE_DIM" "$backend" || continue
             label="$g_label/$backend"
+            why="$(left_out "$i" "$backend")"
+            if [ -n "$why" ]; then
+                result skip "$case_name" "$label" "$why"
+                continue
+            fi
             out="$WORK/$case_name/${g_label}_$backend"
-            why="$out/why"
             mkdir -p "$out"
-            start=$SECONDS
 
             exe="$(build_for "$CASE_DIM" "$backend" "$g_mpi" "$CASE_FLAGS")"
             if [ -z "$exe" ]; then
                 key="${CASE_DIM}d_${backend}_mpi${g_mpi}_$(echo "$CASE_FLAGS" | tr ' ' '_')"
-                tail -4 "$WORK/build_$key.log" > "$why" 2>/dev/null
-                fail "$case_name" "$label" "$why" "build"
+                fail "$case_name" "$label" "$WORK/build_$key.log" "build"
                 continue
             fi
 
@@ -232,41 +254,20 @@ for case_name in "${CASES[@]}"; do
                 launch=("$exe" "$out/param.txt")
             fi
             if ! OMP_NUM_THREADS="$g_threads" timeout 1800 "${launch[@]}" >"$out/run.log" 2>&1; then
-                tail -4 "$out/run.log" > "$why"
-                fail "$case_name" "$label" "$why" "run"
+                fail "$case_name" "$label" "$out/run.log" "run"
                 continue
             fi
             steps=$(grep -a -o 'Finished after [0-9]* steps' "$out/run.log" | grep -o '[0-9]*')
 
             if ! timeout 1800 python3 "$CASES_DIR/check.py" "$out" >"$out/check.log" 2>&1; then
-                cp "$out/check.log" "$why"
-                fail "$case_name" "$label" "$why" "mesh check"
+                fail "$case_name" "$label" "$out/check.log" "mesh check"
                 continue
             fi
-            printf '\033[32mPASS\033[0m  %-12s %-11s %4ds  %s steps, %s snapshots\n' \
-                "$case_name" "$label" "$((SECONDS - start))" "${steps:-?}" "$(grep -c '^snapshot_' "$out/check.log")"
-            n_pass=$((n_pass + 1))
+            result ok "$case_name" "$label" \
+                "${steps:-?} steps, $(grep -c '^snapshot_' "$out/check.log") snapshots"
         done
     done
 done
 
-# axes we could not test at all, reported so a green run is never mistaken for full coverage
-[ "$CAP_NVCC" = no ] && n_skip=$((n_skip + ${#CASES[@]}))
-[ "$CAP_MPI"  = no ] && n_skip=$((n_skip + ${#CASES[@]}))
-
-printf '\n────────────────────────────────────────\n'
-printf ' passed   %d\n' "$n_pass"
-printf ' failed   %d\n' "$n_fail"
-if [ "$n_skip" -gt 0 ]; then
-    printf ' \033[33mskipped  %d axis-case(s)  (NOT tested — a skip is not a pass)\033[0m\n' "$n_skip"
-else
-    printf ' skipped  0\n'
-fi
-printf '────────────────────────────────────────\n'
-
-if [ "$n_fail" -gt 0 ]; then
-    printf '\nfailed:\n'
-    for f in "${FAILED[@]}"; do printf '  %s\n' "$f"; done
-    exit 1
-fi
-exit 0
+printf '\n'
+result_summary
