@@ -36,7 +36,7 @@ namespace params {
             // the parameters of one section; a section that is not in the file has none
             Section section(const char* name);
 
-            // stops the run if the compile-time sections ask for other options than this build has
+            // stops the run if [options] asks for other options than this build has; only warns for [build]
             void stop_if_built_with_other_options() const;
             int n_read() const { return (int)read.size(); }
             void stop_if_a_key_was_not_read() const;
@@ -256,14 +256,11 @@ namespace params {
             return Section(*this, name);
         }
 
-        // the options are compared as config_options.py wrote them into the build, so that a run never silently
-        // goes with options that differ from its file
-        void ParameterFile::stop_if_built_with_other_options() const {
-            const std::string wanted = toml::compile_time_options(document);
-            if (wanted == CONFIG_OPTIONS_BUILT) return;
-
+        // how the macros of a table in the file differ from those of the build, "" if they do not
+        std::string difference(const std::string& wanted, const std::string& built) {
+            if (wanted == built) return "";
             std::set<std::string> in_file, in_build;
-            std::istringstream    file_words(wanted), build_words(CONFIG_OPTIONS_BUILT);
+            std::istringstream    file_words(wanted), build_words(built);
             for (std::string word; file_words >> word;)
                 in_file.insert(word);
             for (std::string word; build_words >> word;)
@@ -273,12 +270,30 @@ namespace params {
                 if (!in_build.count(word)) only_file += " " + word;
             for (const std::string& word : in_build)
                 if (!in_file.count(word)) only_build += " " + word;
-            logging::stop_run("INPUT: the compile-time options of %s ([build], [options]) are not the ones of this "
-                              "build. Only in the file:%s. Only in the build:%s. Build again with make CONFIG=%s",
+            return "only in the file:" + (only_file.empty() ? std::string(" none") : only_file) +
+                   "; only in the build:" + (only_build.empty() ? std::string(" none") : only_build);
+        }
+
+        // the options are compared as config_options.py wrote them into the build. [options] changes the physics, so
+        // a run never goes with others than its file; [build] (GPU, MPI, OpenMP, profiling) does not, so the same file
+        // can run on another machine, with a warning
+        void ParameterFile::stop_if_built_with_other_options() const {
+            const std::string options =
+                difference(toml::compile_time_options(document, "options"), CONFIG_OPTIONS_BUILT);
+            if (!options.empty()) {
+                logging::stop_run("INPUT: the [options] of %s are not the ones of this build, %s. Build again with "
+                                  "make CONFIG=%s",
+                                  path.c_str(),
+                                  options.c_str(),
+                                  path.c_str());
+            }
+            const std::string build = difference(toml::compile_time_options(document, "build"), CONFIG_BUILD_BUILT);
+            if (!build.empty()) {
+                logging::warn("INPUT: WARNING, the [build] of %s is not the one of this build, %s. The run goes on, "
+                              "as these options do not change the physics",
                               path.c_str(),
-                              only_file.empty() ? " none" : only_file.c_str(),
-                              only_build.empty() ? " none" : only_build.c_str(),
-                              path.c_str());
+                              build.c_str());
+            }
         }
 
         // a key no parameter of this run reads is a typo, or belongs to an option that is off

@@ -7,8 +7,9 @@
 # make without CONFIG builds with this file, and ./Proteus config_template.toml runs it: the entries without a # are
 # the defaults set. For a run of your own, copy this file and turn entries on and off.
 #
-# [build] and [options] are compiled in: changing them needs a rebuild, and a run stops if its file asks for options
-# the build does not have. Options left out are off, or at the default named. Everything else is read at run time.
+# [build] and [options] are compiled in: changing them needs a rebuild. A run stops if its [options] differ from those
+# of the build, and only warns if its [build] does, as the machine options do not change the physics. Options left
+# out are off, or at the default named. Everything else is read at run time.
 #
 # The files use a subset of TOML: [section] headers, key = value with bare keys, and as values true and false,
 # numbers, "strings" and one-line [arrays]. In this file, "key = value" and "#key = value" are entries (set, or

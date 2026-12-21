@@ -12,6 +12,9 @@ namespace logging {
     // printf if rank 0
     void print(const char* format, ...) __attribute__((format(printf, 1, 2)));
 
+    // as print, for something the user should notice but that does not stop the run: in orange on a terminal
+    void warn(const char* format, ...) __attribute__((format(printf, 1, 2)));
+
     // as print, with "label:" in front of the text
     void print_labelled(const char* label, const char* format, ...) __attribute__((format(printf, 2, 3)));
 

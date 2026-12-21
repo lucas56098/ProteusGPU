@@ -34,7 +34,7 @@ namespace params {
     };
 
     // reads the command line, <config file> [0|1, 1 to restart], and the file; stops the run if anything is wrong, or
-    // if the compile-time options of the file are not the ones of this build
+    // if the [options] of the file are not the ones of this build (other [build] options only give a warning)
     RunParameters read_parameters(int argc, char* argv[]);
 
 } // namespace params

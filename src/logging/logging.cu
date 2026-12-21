@@ -8,6 +8,7 @@
 #include <cstdarg>
 #include <cstdio>
 #include <cstring>
+#include <unistd.h>
 
 namespace logging {
 
@@ -36,6 +37,22 @@ namespace logging {
         va_start(args, format);
         print_line(stdout, false, format, args);
         va_end(args);
+    }
+
+    void warn(const char* format, ...) {
+        if (!mpi::is_root()) return;
+        char    text[MAX_LINE_LENGTH];
+        va_list args;
+        va_start(args, format);
+        std::vsnprintf(text, sizeof text, format, args);
+        va_end(args);
+        // the colour only on a terminal, so that log files of batch jobs stay plain text
+        if (isatty(fileno(stdout))) {
+            std::fprintf(stdout, "\033[38;5;208m%s\033[0m\n", text);
+        } else {
+            std::fprintf(stdout, "%s\n", text);
+        }
+        std::fflush(stdout);
     }
 
     void print_labelled(const char* label, const char* format, ...) {

@@ -224,10 +224,10 @@ namespace config::toml {
         return false;
     }
 
-    std::string compile_time_options(const Document& document) {
+    std::string compile_time_options(const Document& document, const std::string& table) {
         std::vector<std::string> options;
         for (const auto& [name, section] : document) {
-            if (!is_compile_time(name)) continue;
+            if (name != table && name.compare(0, table.size() + 1, table + ".") != 0) continue;
             for (const auto& [key, value] : section) {
                 std::string macro = key;
                 for (char& c : macro)

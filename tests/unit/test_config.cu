@@ -169,8 +169,10 @@ TEST_CASE("config::toml: the compile-time options, as config_options.py writes t
                                      "gravity_static = true\n"
                                      "[run]\n"
                                      "time_end = 2\n");
-    CHECK(config::toml::compile_time_options(document) ==
-          "ADIABATIC_INDEX=1.6666666666666667 DIM=2 GRAVITY_STATIC MOVING_MESH USE_OPENMP");
+    CHECK(config::toml::compile_time_options(document, "options") ==
+          "ADIABATIC_INDEX=1.6666666666666667 DIM=2 GRAVITY_STATIC MOVING_MESH");
+    CHECK(config::toml::compile_time_options(document, "build") == "USE_OPENMP");
+    CHECK(config::toml::compile_time_options(parsed("[optionsx]\nx = true\n"), "options") == "");
     CHECK(config::toml::is_compile_time("build"));
     CHECK(config::toml::is_compile_time("options.gravity"));
     CHECK_FALSE(config::toml::is_compile_time("optionsx"));

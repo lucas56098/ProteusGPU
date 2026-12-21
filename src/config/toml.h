@@ -32,8 +32,9 @@ namespace config::toml {
     // the compile-time sections: [build] and [options], and those whose names start with "build." or "options."
     bool is_compile_time(const std::string& section);
 
-    // the compile-time options as config_options.py turns them into macros, sorted, apart by spaces: a key in
-    // capitals if true, KEY=number for a number, nothing if false
-    std::string compile_time_options(const Document& document);
+    // the compile-time options of one table, "build" or "options" (with its dotted sections), as config_options.py
+    // turns them into macros, sorted, apart by spaces: a key in capitals if true, KEY=number for a number, nothing if
+    // false
+    std::string compile_time_options(const Document& document, const std::string& table);
 
 } // namespace config::toml

@@ -18,8 +18,9 @@ MAKEFLAGS += -j
 # config_options.py writes them into config_options.h in the build folder (updated only when these options change)
 OPTIONS_HEADER := $(BUILD_DIR)/config_options.h
 ifneq ($(if $(MAKECMDGOALS),$(filter-out clean check,$(MAKECMDGOALS)),all),)
-    SWITCHES := $(shell python3 src/config/config_options.py $(CONFIG) $(BUILD_DIR))
-    ifneq ($(.SHELLSTATUS),0)
+    # a failure shows as the word CONFIG_FAILED, not .SHELLSTATUS, which make before 4.2 (macOS: 3.81) does not have
+    SWITCHES := $(shell python3 src/config/config_options.py $(CONFIG) $(BUILD_DIR) || echo CONFIG_FAILED)
+    ifneq ($(filter CONFIG_FAILED,$(SWITCHES)),)
         $(error the compile-time options in $(CONFIG) are not valid, see above)
     endif
 endif
