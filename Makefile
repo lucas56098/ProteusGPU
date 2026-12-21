@@ -1,4 +1,5 @@
-# Builds Proteus given a config file and the SYSTYPE in Makefile.systype.
+# Builds Proteus given a config file and the SYSTYPE environment variable, which names the machine (e.g. export
+# SYSTYPE=MPCDF in ~/.bashrc, or SYSTYPE=MPCDF make). Without SYSTYPE, the build uses the default block below.
 #
 #   make           the executable
 #   make test      builds and runs the test program of every module
@@ -17,7 +18,9 @@ MAKEFLAGS += -j
 # the compile-time options from the [build] and [options] sections of config.toml, as macros e.g. "DIM=2 USE_OPENMP".
 # config_options.py writes them into config_options.h in the build folder (updated only when these options change)
 OPTIONS_HEADER := $(BUILD_DIR)/config_options.h
-ifneq ($(if $(MAKECMDGOALS),$(filter-out clean check,$(MAKECMDGOALS)),all),)
+# every goal but clean and check compiles, and needs the options and the SYSTYPE
+BUILDS := $(if $(MAKECMDGOALS),$(filter-out clean check,$(MAKECMDGOALS)),all)
+ifneq ($(BUILDS),)
     # a failure shows as the word CONFIG_FAILED, not .SHELLSTATUS, which make before 4.2 (macOS: 3.81) does not have
     SWITCHES := $(shell python3 src/config/config_options.py $(CONFIG) $(BUILD_DIR) || echo CONFIG_FAILED)
     ifneq ($(filter CONFIG_FAILED,$(SWITCHES)),)
@@ -30,8 +33,18 @@ is_on = $(filter $(1),$(SWITCHES))
 # machine-specific compiler and library setup
 # ==========================================================
 
-ifndef SYSTYPE
--include Makefile.systype
+SYSTYPE ?= default
+
+# default, without a SYSTYPE: g++ and mpicxx from the PATH, the GPU of this machine, and HDF5 under HDF5_HOME if set,
+# otherwise on the compiler's default paths
+ifeq ($(SYSTYPE),default)
+    HOST_CXX              := g++
+    MPI_CXX               := mpicxx
+    GPU_ARCH              := native
+    HDF5_SERIAL_INCLUDE   := $(if $(HDF5_HOME),-I$(HDF5_HOME)/include)
+    HDF5_SERIAL_LIBRARY   := $(if $(HDF5_HOME),-L$(HDF5_HOME)/lib -L$(HDF5_HOME)/lib64) -lhdf5
+    HDF5_PARALLEL_INCLUDE := $(HDF5_SERIAL_INCLUDE)
+    HDF5_PARALLEL_LIBRARY := $(HDF5_SERIAL_LIBRARY)
 endif
 
 # Ubuntu Machine
@@ -148,8 +161,10 @@ endif
 #
 #########################################
 
+ifneq ($(BUILDS),)
 ifeq ($(HOST_CXX),)
     $(error Unknown SYSTYPE "$(SYSTYPE)". Add a block for it to the Makefile)
+endif
 endif
 
 

@@ -14,7 +14,6 @@ venv/
 # run results
 output*/
 run*/
-ics/*.toml
 verification*/
 *.hdf5
 *.log
@@ -32,8 +31,10 @@ improving_the_output.md
 *.md
 *.sh
 *.txt
+*.toml
 !README.md
 !AI-USAGE.md
+!template_config.toml
 !ics/cooling_table_*.txt
 !tests/*.sh
 !tests/util/*.sh

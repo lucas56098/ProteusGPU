@@ -1,8 +1,0 @@
-# The machine to build on: uncomment exactly one line. Each one has a block in the Makefile.
-
-SYSTYPE = Ubuntu
-#SYSTYPE = JUPITER
-#SYSTYPE = macOS
-#SYSTYPE = MPCDF
-#SYSTYPE = JUWELS
-#SYSTYPE = HorekaGH200

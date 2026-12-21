@@ -60,8 +60,8 @@ jobs:
       - name: tests/run_${{ matrix.suite }}.sh ${{ inputs.platform == 'cpu' && matrix.cpu-args || '' }}
         env:
           ARGS: ${{ inputs.platform == 'cpu' && matrix.cpu-args || '' }}
-          # the machine of a self-hosted runner, from the repository variable GPU_SYSTYPE; empty: Makefile.systype
-          SYSTYPE: ${{ inputs.platform == 'gpu' && vars.GPU_SYSTYPE || '' }}
+          # the machine: Ubuntu on GitHub runners, the repository variable GPU_SYSTYPE on a self-hosted runner
+          SYSTYPE: ${{ inputs.platform == 'gpu' && vars.GPU_SYSTYPE || 'Ubuntu' }}
         run: |
           set -o pipefail
           tests/run_${{ matrix.suite }}.sh $ARGS 2>&1 | tee "$RUNNER_TEMP/${{ matrix.suite }}.log"

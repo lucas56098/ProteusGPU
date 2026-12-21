@@ -1,6 +1,6 @@
 # Proteus
 
-[![Build](https://github.com/lucas56098/ProteusGPU/actions/workflows/build.yml/badge.svg)](https://github.com/lucas56098/ProteusGPU/actions/workflows/build.yml) [![Version 0.8](https://img.shields.io/badge/version-0.8-blue)](https://github.com/lucas56098/ProteusGPU/releases)
+[![Build](https://github.com/lucas56098/ProteusGPU/actions/workflows/build.yml/badge.svg)](https://github.com/lucas56098/ProteusGPU/actions/workflows/build.yml) [![Version 1.0](https://img.shields.io/badge/version-1.0-blue)](https://github.com/lucas56098/ProteusGPU/releases)
 
 ![Banner](./docs/figures/banner_v6.webp)
 
@@ -20,13 +20,15 @@ The lead developer of PROTEUS is [Lucas Schleuss](https://github.com/lucas56098)
 
 Dependencies: HDF5, CUDA (for GPU mode)
 
-1. After cloning the repo select your system in `Makefile.systype` (or add your own to the `Makefile`)
-2. Set up a run with a configuration file: both compile-time options and run-time parameters.
- Each IC script in `ics/` writes the initial conditions and a matching config file, with the options and parameters of its setup. `--build` turns on machine options in its `[build]` section:
+1. Clone the PROTEUS repository.
 ```bash
-python3 ics/create_sod.py --n 64 --build cuda use_mpi    # writes IC_sod_3D_N64.hdf5 and config_sod.toml
+git clone https://github.com/lucas56098/ProteusGPU.git
+cd ProteusGPU
 ```
- `config_template.toml` lists every option and parameter, so you can also copy and then modify it, pointing `ic_file` in `[run]` at your IC.
+2. Set up a run by generating initial conditions and a corresponding configuration file (both compile-time options and run-time parameters).
+```bash
+python ics/create_sod.py --dim 2 --n 64
+```
 3. Build with the config file
 ```bash
 make CONFIG=config_sod.toml
@@ -35,7 +37,17 @@ make CONFIG=config_sod.toml
 ```bash
 ./Proteus config_sod.toml
 ```
-or using MPI with e.g. `mpirun ./Proteus config_sod.toml` or `srun ./Proteus config_sod.toml` with SLURM.
+
+Parallelism:
+
+* To run with OpenMP, add `--build use_openmp` when creating the ICs (or edit the `config.toml` file).
+
+* To run with MPI, add `--build use_mpi`, and run with e.g. `mpirun ./Proteus config_sod.toml` (or `srun ./Proteus config_sod.toml` with SLURM).
+
+* To run on GPU(s), add `--build cuda`.
+
+If the compilation cannot find required libraries, you should set the `SYSTYPE` of your machine, to one of the available options in the `Makefile` (or add your own new entry there).
+ For permanence, you can add e.g. `export SYSTYPE=Ubuntu` to your `.bashrc` file, or similar. Alternatively, specify it on the command-line while building, `SYSTYPE=MPCDF make CONFIG=config_sod.toml`.
 
 
 ## Documentation
