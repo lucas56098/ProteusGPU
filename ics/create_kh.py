@@ -12,6 +12,7 @@ from common import (
     build_arg_parser,
     resolve_filename,
     seed_positions_slice,
+    write_config,
     write_ic,
 )
 
@@ -64,15 +65,20 @@ def fill_kh(row_lo, n_local, args):
 if __name__ == "__main__":
     parser = build_arg_parser(
         "kh", default_n=70, default_dim=3, default_mesh_mode="cartesian",
+        config=True,
     )
     parser.add_argument("--width", type=float, default=0.5,
                         help="height of the central high-density shear band")
     args = parser.parse_args()
 
+    filename = resolve_filename(args, "kh")
     write_ic(
-        filename=resolve_filename(args, "kh"),
+        filename=filename,
         n_global=args.n ** args.dimension,
         dimension=args.dimension,
         fill_fn=fill_kh,
         args=args,
     )
+
+    # a few KH growth times of the perturbation (~1 for the default shear)
+    write_config(args, filename, time_end=2.0, snapshots=20)

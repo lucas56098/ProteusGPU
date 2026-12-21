@@ -15,6 +15,7 @@ from common import (
     build_arg_parser,
     resolve_filename,
     seed_positions_slice,
+    write_config,
     write_ic,
 )
 
@@ -39,13 +40,18 @@ if __name__ == "__main__":
     parser = build_arg_parser(
         "test", default_n=32, default_dim=2, default_mesh_mode="random",
         fixed={"gamma": 5.0 / 3.0},   # uniform state: energy is 1 by definition
+        config=True,
     )
     args = parser.parse_args()
 
+    filename = resolve_filename(args, "test")
     write_ic(
-        filename=resolve_filename(args, "test"),
+        filename=filename,
         n_global=args.n ** args.dimension,
         dimension=args.dimension,
         fill_fn=fill_test,
         args=args,
     )
+
+    # nothing should happen
+    write_config(args, filename, time_end=1.0)

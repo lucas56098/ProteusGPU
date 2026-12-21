@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Builds Proteus and runs its tests once for every line of tests/builds/configs.txt, each in its own build folder.
+# Builds Proteus and runs its unit tests once for every line of tests/builds/configs.txt, each in its own build
+# folder, from a config file with the options of the line.
 #
 #   tests/run_builds.sh          every line
 #   tests/run_builds.sh --cpu    only the lines without CUDA, for machines without a GPU
@@ -19,19 +20,20 @@ trap 'rm -rf "$WORK"' EXIT
 cpu_only=0
 [ "${1:-}" = "--cpu" ] && cpu_only=1
 
-while read -r name switches; do
+while read -r name options; do
     case "$name" in '' | '#'*) continue ;; esac
 
-    if [ $cpu_only = 1 ] && [[ " $switches " == *" CUDA "* ]]; then
+    if [ $cpu_only = 1 ] && [[ " $options " == *" cuda "* ]]; then
         result skip "" "$name" "needs CUDA, left out with --cpu"
         continue
     fi
 
-    # the switches of this line as a Config.sh of its own
-    printf '%s\n' $switches > "$WORK/$name.sh"
+    # the options of this line as a config file of its own
     log="$WORK/$name.log"
-    make -C "$ROOT" -s all test CONFIG="$WORK/$name.sh" BUILD_DIR="$WORK/build_$name" EXEC="$WORK/proteus_$name" \
-        < /dev/null > "$log" 2>&1
+    # shellcheck disable=SC2086
+    python3 "$ROOT/src/config/config_options.py" --tables $options > "$WORK/$name.toml" 2> "$log" &&
+        make -C "$ROOT" -s all test CONFIG="$WORK/$name.toml" BUILD_DIR="$WORK/build_$name" \
+            EXEC="$WORK/proteus_$name" < /dev/null >> "$log" 2>&1
     status=$?
 
     if [ $status != 0 ]; then
@@ -41,7 +43,7 @@ while read -r name switches; do
         result FAIL "" "$name" "a warning, see $log" "$log"
         trap 'echo "kept in $WORK"' EXIT
     else
-        result ok "" "$name" "$switches"
+        result ok "" "$name" "$options"
     fi
 done < "$CONFIGS"
 

@@ -19,6 +19,7 @@ from common import (
     build_arg_parser,
     resolve_filename,
     seed_positions_slice,
+    write_config,
     write_ic,
     mpi_runtime,
     collective_sum_int,
@@ -76,6 +77,7 @@ if __name__ == "__main__":
         default_dim=2,
         default_perturbation=0.01,
         fixed={"mesh_mode": "cartesian"},
+        config=True,
     )
     parser.add_argument("--E_blast", type=float, default=1.0)
     parser.add_argument(
@@ -85,10 +87,14 @@ if __name__ == "__main__":
     parser.add_argument("--p_ambient", type=float, default=1.0e-5)
     args = parser.parse_args()
 
+    filename = resolve_filename(args, "sedov")
     write_ic(
-        filename=resolve_filename(args, "sedov"),
+        filename=filename,
         n_global=args.n ** args.dimension,
         dimension=args.dimension,
         fill_fn=fill_sedov,
         args=args,
     )
+
+    # the blast wave stays inside the box: radius ~0.22 in 2D, ~0.35 in 3D
+    write_config(args, filename, time_end=0.05)

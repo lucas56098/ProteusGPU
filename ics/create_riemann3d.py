@@ -15,6 +15,7 @@ from common import (
     build_arg_parser,
     resolve_filename,
     seed_positions_slice,
+    write_config,
     write_ic,
 )
 
@@ -74,13 +75,18 @@ if __name__ == "__main__":
         default_n=50,
         default_mesh_mode="cartesian",
         fixed={"dimension": 3},
+        config=True,
     )
     args = parser.parse_args()
 
+    filename = resolve_filename(args, "riemann3d")
     write_ic(
-        filename=resolve_filename(args, "riemann3d"),
+        filename=filename,
         n_global=args.n ** args.dimension,
         dimension=args.dimension,
         fill_fn=fill_riemann3d,
         args=args,
     )
+
+    # the waves cross a quarter of the box
+    write_config(args, filename, time_end=0.2)

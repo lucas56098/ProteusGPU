@@ -1,25 +1,33 @@
-# Builds Proteus given a Config.sh and the SYSTYPE in Makefile.systype.
+# Builds Proteus given a config file and the SYSTYPE in Makefile.systype.
 #
 #   make           the executable
 #   make test      builds and runs the test program of every module
 #   make check     checks the includes against the module table, and the format of every file
 #   make clean     removes the build folder and the executable
 #
-# CONFIG, BUILD_DIR and EXEC can be set on the command line, e.g. make CONFIG=other_config.sh
+# CONFIG, BUILD_DIR and EXEC can be set on the command line, e.g. make CONFIG=setups/sod/config.toml. Without CONFIG,
+# the build uses the defaults set in config_template.toml
 
-CONFIG    ?= Config.sh
+CONFIG    ?= config_template.toml
 BUILD_DIR ?= build
 EXEC      ?= Proteus
 
 MAKEFLAGS += -j
 
-# fist word of every line in CONFIG that doesnt start with #
-HASH     := \#
-SWITCHES := $(shell awk '!/^[[:space:]]*$(HASH)/ && NF {print $$1}' $(CONFIG))
-is_on     = $(filter $(1),$(SWITCHES))
+# the compile-time options from the [build] and [options] sections of config.toml, as macros e.g. "DIM=2 USE_OPENMP".
+# config_options.py writes them into config_options.h in the build folder (updated only when these options change)
+OPTIONS_HEADER := $(BUILD_DIR)/config_options.h
+ifneq ($(if $(MAKECMDGOALS),$(filter-out clean check,$(MAKECMDGOALS)),all),)
+    # a failure shows as the word CONFIG_FAILED, not .SHELLSTATUS, which make before 4.2 (macOS: 3.81) does not have
+    SWITCHES := $(shell python3 src/config/config_options.py $(CONFIG) $(BUILD_DIR) || echo CONFIG_FAILED)
+    ifneq ($(filter CONFIG_FAILED,$(SWITCHES)),)
+        $(error the compile-time options in $(CONFIG) are not valid, see above)
+    endif
+endif
+is_on = $(filter $(1),$(SWITCHES))
 
 # ==========================================================
-# machine setup
+# machine-specific compiler and library setup
 # ==========================================================
 
 ifndef SYSTYPE
@@ -62,8 +70,8 @@ ifeq ($(SYSTYPE),macOS)
     HDF5_PARALLEL_LIBRARY := -L/opt/homebrew/opt/hdf5-mpi/lib -lhdf5
 endif
 
-# MPCDF and BinAC2 (A100); USE_MPI needs a parallel HDF5 module, e.g. VERA: hdf5-mpi/1.12.2
-#       VERA: module load gcc/15 hdf5-serial/1.12.2 cuda/13.0
+# MPCDF and BinAC2 (A100)
+#       VERA: module load gcc/15 hdf5-mpi/1.12.2 cuda/13.0
 #       BinAC2: module load compiler/gnu/14.2 lib/hdf5/1.12-gnu-14.2 devel/cuda/13.0
 ifeq ($(SYSTYPE),MPCDF)
     HOST_CXX              := g++
@@ -172,7 +180,7 @@ endif
 # CUDA_FAST_MATH all of these for speed. The host compiler reads .cu files as C++ only when told so with -x c++.
 ifneq ($(call is_on,CUDA_FAST_MATH),)
     ifeq ($(call is_on,CUDA),)
-        $(error Config.sh: CUDA_FAST_MATH needs CUDA)
+        $(error CONFIG: cuda_fast_math needs cuda)
     endif
     GPU_MATH := --fmad=true --prec-div=false --prec-sqrt=false --ftz=true
 else
@@ -191,10 +199,9 @@ else
     SOURCE_LANG := -x c++
 endif
 
-DEFINES := $(addprefix -D,$(SWITCHES))
-
-# compiles one .cu file into an object, and lists the headers it includes in a .d file next to it
-COMPILE = $(CXX) $(CXXFLAGS) $(DEFINES) -Isrc $(HDF5_INCLUDE) -MMD -MP -MF $(@:.o=.d)
+# compiles one .cu file into an object, with the options header ahead of it, and lists the headers it includes in a
+# .d file next to it
+COMPILE = $(CXX) $(CXXFLAGS) -include $(OPTIONS_HEADER) $(DEFINES) -Isrc $(HDF5_INCLUDE) -MMD -MP -MF $(@:.o=.d)
 
 # sources: every .cu file in src/, one object each
 SOURCES := $(shell find src -name '*.cu')
@@ -232,6 +239,7 @@ $(TEST_PROGRAMS): $(BUILD_DIR)/tests/test_%: $(BUILD_DIR)/tests/unit/test_%.o $(
 check:
 	python3 tests/util/check_dependencies.py src
 	python3 tests/util/check_dependencies.py --self-test
+	python3 src/config/config_options.py --check
 	$(CLANG_FORMAT) --dry-run --Werror $(FORMATTED)
 	@echo "format check: every file is formatted"
 
@@ -253,11 +261,11 @@ $(BUILD_DIR)/commit_of_build: FORCE
 
 FORCE:
 
-$(BUILD_DIR)/%.o: src/%.cu $(CONFIG) Makefile
+$(BUILD_DIR)/%.o: src/%.cu $(OPTIONS_HEADER) Makefile
 	@mkdir -p $(dir $@)
 	$(COMPILE) $(SOURCE_LANG) -c $< -o $@
 
-$(BUILD_DIR)/tests/%.o: tests/%.cu $(CONFIG) Makefile
+$(BUILD_DIR)/tests/%.o: tests/%.cu $(OPTIONS_HEADER) Makefile
 	@mkdir -p $(dir $@)
 	$(COMPILE) -Itests/unit $(SOURCE_LANG) -c $< -o $@
 

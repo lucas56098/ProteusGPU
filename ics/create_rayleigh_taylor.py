@@ -4,7 +4,7 @@ Creates Rayleigh-Taylor instability Initial Conditions (IC) HDF5 file.
 A heavy fluid (rho = 2) lies on a light one (rho = 1) at y = 1/2, in a constant gravitational
 field aligned along -y. One mode of the instability is excited, and repeats `modes` times across the box.
 
-The gravity comes from GRAVITY_STATIC, but since our box is the periodic unit square, we need to
+The gravity comes from gravity_static, but since our box is the periodic unit square, we need to
 handle the periodicity. We make the field uniform in the core, and then turn it around in a buffer
 towards the periodic edge, so that the center is in hydrostatic equilibrium and the interface of the
 two fluids (occurs at y=0=1) is stable. In the core the densities are uniform, while each buffer layer is isentropic.
@@ -14,7 +14,8 @@ Analytic expectations (code units, defaults):
   bubble / spike terminal speeds (Goncharov 2002, 2D) ~ 0.036 / 0.052, the same in both units
   --w0 0 gives the hydrostatic test: the gas should stay at rest.
 
-Build with ADIABATIC_INDEX=1.4, GRAVITY_STATIC and GRAVITY_STATIC_AXIS; the matching param arguments are printed.
+Needs the options gravity_static and gravity_static_axis, and adiabatic_index = --gamma (default 1.4); all of
+these are in the config file it writes (--config).
 
 Runs in either mode:
   python create_rayleigh_taylor.py
@@ -27,12 +28,13 @@ from common import (
     build_arg_parser,
     resolve_filename,
     seed_positions_slice,
+    write_config,
     write_ic,
 )
 
 
 def acceleration_integral(h, g, core):
-    """Integral of the GRAVITY_STATIC profile along y from 0 to h, for the signed field g."""
+    """Integral of the gravity_static_axis profile along y from 0 to h, for the signed field g."""
     EXTRA_PULL_AT_THE_EDGE = 1.0  # must match src/gravity_static/gravity_static.h
     SHARE_OF_THE_TURN = 0.5
 
@@ -151,13 +153,14 @@ def fill_rayleigh_taylor(row_lo, n_local, args):
 
 if __name__ == "__main__":
     parser = build_arg_parser(
-        "rt",
+        "rayleigh_taylor",
         default_n=144,
         default_dim=2,
         default_mesh_mode="cartesian",
         default_perturbation=0.0,
         default_gamma=1.4,
         fixed={"extent": 1.0},
+        config=True,
     )
     parser.add_argument(
         "--modes",
@@ -175,7 +178,7 @@ if __name__ == "__main__":
         "--core",
         type=float,
         default=0.35,
-        help="half width of the uniform part of the field (gravity_static_core)",
+        help="half width of the uniform part of the field ([gravity_static] core)",
     )
     parser.add_argument(
         "--w0",
@@ -196,16 +199,14 @@ if __name__ == "__main__":
     if args.g is None:
         args.g = 0.1 / (2.0 / args.modes)
 
+    filename = resolve_filename(args, "rayleigh_taylor")
     write_ic(
-        filename=resolve_filename(args, "rayleigh_taylor"),
+        filename=filename,
         n_global=args.n**args.dimension,
         dimension=args.dimension,
         fill_fn=fill_rayleigh_taylor,
         args=args,
     )
-    accel = " ".join(["0", f"{-args.g:g}"] + ["0"] * (args.dimension - 2))
-    print(f"IC: param.txt -- gravity_static_acceleration = {accel}")
-    print(f"IC: param.txt -- gravity_static_core = {args.core:g}")
 
     sigma = np.sqrt(
         (args.rho_heavy - args.rho_light)
@@ -214,6 +215,16 @@ if __name__ == "__main__":
         * np.pi
         * args.modes
         * args.g
+    )
+    # ten linear growth times: the perturbation grows into the non-linear phase of bubbles and spikes
+    accel = ", ".join(["0", f"{-args.g:g}"] + ["0"] * (args.dimension - 2))
+    write_config(
+        args,
+        filename,
+        time_end=round(10.0 / sigma, 1),
+        snapshots=20,
+        options="gravity_static = true\ngravity_static_axis = true",
+        parameters=f"[gravity_static]\nacceleration = [{accel}]\ncore = {args.core:g}",
     )
     print(
         f"IC: t_code = {2.0 / args.modes:g} t_single_wave; linear growth rate {sigma = :.4f}"
