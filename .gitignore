@@ -36,6 +36,7 @@ improving_the_output.md
 !AI-USAGE.md
 !ics/cooling_table_*.txt
 !tests/*.sh
+!tests/util/*.sh
 !tests/*.txt
 !tests/convergence/**/*.sh
 !tests/equality/**/*.sh

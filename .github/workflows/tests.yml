@@ -1,0 +1,126 @@
+name: Test suites
+
+# Called by build.yml once per platform: the test suites of tests/, each in a job of its own, then one CTRF report of
+# all their results, in the job summary and in a comment on the pull request. A suite that fails also uploads its text
+# logs as an artifact.
+on:
+  workflow_call:
+    inputs:
+      platform:
+        description: cpu (the suites without the GPU) or gpu (the full suites)
+        type: string
+        required: true
+      runs-on:
+        description: the runner of the suites, as JSON, e.g. '"ubuntu-latest"' or '["self-hosted", "gpu"]'
+        type: string
+        required: true
+      timeout-minutes:
+        type: number
+        default: 180
+
+permissions:
+  contents: read
+
+jobs:
+  suite:
+    name: ${{ matrix.suite }}
+    runs-on: ${{ fromJSON(inputs.runs-on) }}
+    timeout-minutes: ${{ inputs.timeout-minutes }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - suite: builds
+            cpu-args: --cpu
+          - suite: equality
+            cpu-args: --cpu
+          - suite: convergence
+            cpu-args: --cpu
+          - suite: mesh
+            cpu-args: --no-cuda
+    steps:
+      - uses: actions/checkout@v4
+
+      # a self-hosted runner comes with its compilers and libraries
+      - name: Install MPI, HDF5 and the Python packages
+        if: inputs.platform == 'cpu'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y openmpi-bin libopenmpi-dev libhdf5-dev libhdf5-openmpi-dev \
+            python3-numpy python3-h5py python3-scipy
+
+      # tests/util/lib.sh records every result in TEST_RESULTS, and the suite keeps its work folder under TEST_WORK on
+      # failure
+      - name: Where the results and the logs go
+        run: |
+          mkdir -p "$RUNNER_TEMP/results" "$RUNNER_TEMP/work"
+          echo "TEST_RESULTS=$RUNNER_TEMP/results/${{ matrix.suite }}.jsonl" >> "$GITHUB_ENV"
+          echo "TEST_WORK=$RUNNER_TEMP/work" >> "$GITHUB_ENV"
+
+      - name: tests/run_${{ matrix.suite }}.sh ${{ inputs.platform == 'cpu' && matrix.cpu-args || '' }}
+        env:
+          ARGS: ${{ inputs.platform == 'cpu' && matrix.cpu-args || '' }}
+          # the machine of a self-hosted runner, from the repository variable GPU_SYSTYPE; empty: Makefile.systype
+          SYSTYPE: ${{ inputs.platform == 'gpu' && vars.GPU_SYSTYPE || '' }}
+        run: |
+          set -o pipefail
+          tests/run_${{ matrix.suite }}.sh $ARGS 2>&1 | tee "$RUNNER_TEMP/${{ matrix.suite }}.log"
+
+      # a suite that crashed, or never ran, still shows up in the report
+      - name: A failure without a failed test
+        if: failure()
+        run: |
+          python3 tests/util/ctrf.py broken "$TEST_RESULTS" ${{ matrix.suite }} 1 \
+            "$RUNNER_TEMP/${{ matrix.suite }}.log"
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: results-${{ inputs.platform }}-${{ matrix.suite }}
+          path: ${{ runner.temp }}/results/
+          if-no-files-found: ignore
+
+      # only text: the logs of the builds, runs and checks, and the configs and parameters; no snapshots
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: logs-${{ inputs.platform }}-${{ matrix.suite }}
+          path: |
+            ${{ runner.temp }}/${{ matrix.suite }}.log
+            ${{ runner.temp }}/work/**/*.log
+            ${{ runner.temp }}/work/**/*.sh
+            ${{ runner.temp }}/work/**/*.txt
+            ${{ runner.temp }}/work/**/*.toml
+            ${{ runner.temp }}/work/**/*.json
+          if-no-files-found: ignore
+
+  report:
+    needs: suite
+    if: always()
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: results-${{ inputs.platform }}-*
+          path: results
+          merge-multiple: true
+
+      - name: One CTRF report of all suites
+        run: python3 tests/util/ctrf.py report ctrf.json results/*.jsonl
+
+      - uses: ctrf-io/github-test-reporter@v1
+        with:
+          report-path: ctrf.json
+          title: Test results (${{ inputs.platform == 'gpu' && 'GPU' || 'CPU' }})
+          summary-report: true
+          failed-report: true
+          pull-request: ${{ github.event_name == 'pull_request' }}
+          overwrite-comment: true
+          comment-tag: tests-${{ inputs.platform }}
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

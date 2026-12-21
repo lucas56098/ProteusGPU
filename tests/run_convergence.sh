@@ -10,13 +10,16 @@
 #
 # A case is a folder with case.sh, which sets CASE_DESC, CASE_DIM, CASE_RESOLUTIONS, CASE_TIME_END, CASE_IC and
 # CASE_MIN_ORDER, and check.py, which reads the list of runs and fails if an order is below CASE_MIN_ORDER.
-# Exits with 1 if a case fails.
+# Exits with 1 if a case fails. The results go through tests/util/lib.sh, which also records them for a CTRF report; the
+# GPU left out with --cpu is recorded as skipped.
 
 set -uo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 CASES="$ROOT/tests/convergence"
-WORK="$(mktemp -d)"
+. "$ROOT/tests/util/lib.sh"
+result_suite convergence
+WORK="$(work_dir convergence)" || exit 1
 
 # the adiabatic index of the builds: the default, without adiabatic_index
 GAMMA=1.6666666666666667
@@ -38,7 +41,6 @@ done
 if [ $keep = 1 ]; then trap 'echo "kept in $WORK"' EXIT; else trap 'rm -rf "$WORK"' EXIT; fi
 
 devices="cpu gpu"
-[ $cpu_only = 1 ] && devices="cpu"
 
 # the executable for a dimension and a device, built once into its own folder from the config file
 # $WORK/<dim>d_<device>.toml, which holds its options; prints its path. The snapshots hold the mesh, as the checks
@@ -57,8 +59,6 @@ executable() {
     echo "$WORK/build_$name/Proteus"
 }
 
-passed=0
-failed=0
 for case_folder in "$CASES"/*/; do
     case_name="$(basename "$case_folder")"
     [ -f "$case_folder/case.sh" ] || continue
@@ -67,9 +67,17 @@ for case_folder in "$CASES"/*/; do
     echo "$case_name: $CASE_DESC"
 
     for device in $devices; do
+        if [ $cpu_only = 1 ] && [ $device = gpu ]; then
+            result skip "$case_name" "$device" "left out with --cpu"
+            continue
+        fi
         problem=""
+        details=""
         runs=""
-        exe="$(executable "$CASE_DIM" "$device")" || problem="the build, see $WORK/build_${CASE_DIM}d_$device.log"
+        if ! exe="$(executable "$CASE_DIM" "$device")"; then
+            problem="the build, see $WORK/build_${CASE_DIM}d_$device.log"
+            details="$WORK/build_${CASE_DIM}d_$device.log"
+        fi
 
         for n in $CASE_RESOLUTIONS; do
             [ -n "$problem" ] && break
@@ -80,6 +88,7 @@ for case_folder in "$CASES"/*/; do
             # the initial conditions once per resolution, for every device
             if [ ! -f "$ic" ] && ! python3 "$ROOT"/$CASE_IC --n "$n" --filename "$ic" --config /dev/null > "$out/ic.log" 2>&1; then
                 problem="the initial conditions at n = $n, see $out/ic.log"
+                details="$out/ic.log"
                 break
             fi
 
@@ -92,6 +101,7 @@ for case_folder in "$CASES"/*/; do
             } > "$out/config.toml"
             if ! "$exe" "$out/config.toml" > "$out/run.log" 2>&1; then
                 problem="the run at n = $n, see $out/run.log"
+                details="$out/run.log"
                 break
             fi
             runs="$runs{\"n\": $n, \"outdir\": \"$out\"},"
@@ -103,20 +113,17 @@ for case_folder in "$CASES"/*/; do
             printf '{"case": "%s", "variant": "%s", "gamma": %s, "min_order": %s, "runs": [%s]}\n' \
                 "$case_name" "$device" "$GAMMA" "$CASE_MIN_ORDER" "${runs%,}" > "$manifest"
             python3 "$case_folder/check.py" "$manifest" > "$check_log" 2>&1 || problem="the order"
+            details="$check_log"
         fi
 
-        # a failure keeps everything, to be looked at
+        # a failure keeps everything, to be looked at; the check shows the orders either way
         if [ -z "$problem" ]; then
-            echo "  ok    $device"
-            passed=$((passed + 1))
+            result ok "$case_name" "$device" "order at least $CASE_MIN_ORDER" "$details"
         else
-            echo "  FAIL  $device: $problem"
-            failed=$((failed + 1))
+            result FAIL "$case_name" "$device" "$problem" "$details"
             trap 'echo "kept in $WORK"' EXIT
         fi
-        [ -f "$check_log" ] && cat "$check_log"
     done
 done
 
-echo "convergence: $passed passed, $failed failed"
-[ $failed = 0 ]
+result_summary

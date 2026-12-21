@@ -6,6 +6,9 @@ on:
   pull_request:
     branches: [ main ]
 
+permissions:
+  contents: read
+
 jobs:
   check:
     runs-on: ubuntu-latest
@@ -24,15 +27,27 @@ jobs:
       - name: Includes and format
         run: make check CLANG_FORMAT=clang-format-21
 
-  build:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
+  # CPU only test suite (GitHub runners)
+  cpu:
+    uses: ./.github/workflows/tests.yml
+    permissions:
+      contents: read
+      pull-requests: write
+    with:
+      platform: cpu
+      runs-on: '"ubuntu-latest"'
 
-      - name: Install MPI and HDF5
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y openmpi-bin libopenmpi-dev libhdf5-dev libhdf5-openmpi-dev
-
-      - name: Build and test every configuration without CUDA
-        run: tests/run_builds.sh --cpu
+  # the full suite, on a self-hosted runner with the labels self-hosted and gpu. It runs once the repository variable
+  # GPU_RUNNER is true (and GPU_SYSTYPE names its SYSTYPE).
+  gpu:
+    if: >-
+      vars.GPU_RUNNER == 'true' &&
+      (github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository)
+    uses: ./.github/workflows/tests.yml
+    permissions:
+      contents: read
+      pull-requests: write
+    with:
+      platform: gpu
+      runs-on: '["self-hosted", "gpu"]'
+      timeout-minutes: 60
