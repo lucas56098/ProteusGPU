@@ -78,7 +78,7 @@ for case_folder in "$CASES"/*/; do
             mkdir -p "$out"
 
             # the initial conditions once per resolution, for every device
-            if [ ! -f "$ic" ] && ! python3 "$ROOT"/$CASE_IC --n "$n" --filename "$ic" > "$out/ic.log" 2>&1; then
+            if [ ! -f "$ic" ] && ! python3 "$ROOT"/$CASE_IC --n "$n" --filename "$ic" --config /dev/null > "$out/ic.log" 2>&1; then
                 problem="the initial conditions at n = $n, see $out/ic.log"
                 break
             fi

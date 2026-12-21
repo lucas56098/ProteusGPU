@@ -197,11 +197,9 @@ def read_template():
     lines = []
     for line in TEMPLATE.read_text().splitlines():
         stripped = line.strip()
-        entry_line = stripped.startswith("#") and stripped[1:2] not in (
-            "",
-            " ",
-            "#",
-            "\t",
+        # "#key = ..." is an entry left out; "# text", "####" or "#!..." a comment
+        entry_line = stripped.startswith("#") and (
+            stripped[1:2].isalnum() or stripped[1:2] == "_"
         )
         lines.append(
             stripped[1:]

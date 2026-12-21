@@ -15,6 +15,7 @@ from common import (
     build_arg_parser,
     resolve_filename,
     seed_positions_slice,
+    write_config,
     write_ic,
 )
 
@@ -47,13 +48,18 @@ def fill_sod(row_lo, n_local, args):
 if __name__ == "__main__":
     parser = build_arg_parser(
         "sod", default_n=50, default_dim=3, default_mesh_mode="cartesian",
+        config=True,
     )
     args = parser.parse_args()
 
+    filename = resolve_filename(args, "sod")
     write_ic(
-        filename=resolve_filename(args, "sod"),
+        filename=filename,
         n_global=args.n ** args.dimension,
         dimension=args.dimension,
         fill_fn=fill_sod,
         args=args,
     )
+
+    # the standard end time; the waves of the two interfaces of the periodic box do not meet yet
+    write_config(args, filename, time_end=0.2)

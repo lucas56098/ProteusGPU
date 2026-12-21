@@ -8,7 +8,7 @@
 #include <string>
 #include <vector>
 
-namespace params::toml {
+namespace config::toml {
 
     struct Value {
         enum class Kind { boolean, integer, floating, string, array };
@@ -36,4 +36,4 @@ namespace params::toml {
     // capitals if true, KEY=number for a number, nothing if false
     std::string compile_time_options(const Document& document);
 
-} // namespace params::toml
+} // namespace config::toml

@@ -22,17 +22,20 @@ Dependencies: HDF5, CUDA (for GPU mode)
 
 1. After cloning the repo select your system in `Makefile.systype` (or add your own to the `Makefile`)
 2. Set up a run with a configuration file: both compile-time options and run-time parameters.
- `config_template.toml` lists every option and parameter, so you can copy and then modify.
+ Each IC script in `ics/` writes the initial conditions and a matching config file, with the options and parameters of its setup. `--build` turns on machine options in its `[build]` section:
 ```bash
-cp template_config.toml config.toml
-make CONFIG=config.toml
+python3 ics/create_sod.py --n 64 --build cuda use_mpi    # writes IC_sod_3D_N64.hdf5 and config_sod.toml
 ```
-3. Use a `create.py` script in `ics/` for IC generation, and point `ic_file` in `[run]` at it
+ `config_template.toml` lists every option and parameter, so you can also copy and then modify it, pointing `ic_file` in `[run]` at your IC.
+3. Build with the config file
+```bash
+make CONFIG=config_sod.toml
+```
 4. Run the simulation with the same config file
 ```bash
-./Proteus config.toml
+./Proteus config_sod.toml
 ```
-or using MPI with e.g. `mpirun ./Proteus config.toml` or `srun ./Proteus config.toml` with SLURM.
+or using MPI with e.g. `mpirun ./Proteus config_sod.toml` or `srun ./Proteus config_sod.toml` with SLURM.
 
 
 ## Documentation

@@ -18,6 +18,7 @@ from common import (
     per_particle_normal,
     resolve_filename,
     seed_positions_slice,
+    write_config,
     write_ic,
 )
 
@@ -129,14 +130,19 @@ if __name__ == "__main__":
         default_mesh_mode="cartesian",
         default_rng_seed=20250429,
         fixed={"dimension": 3},
+        config=True,
     )
     parser.add_argument("--n_clouds", type=int, default=8)
     args = parser.parse_args()
 
+    filename = resolve_filename(args, "cloud_crash")
     write_ic(
-        filename=resolve_filename(args, "cloud_crash"),
+        filename=filename,
         n_global=args.n ** args.dimension,
         dimension=args.dimension,
         fill_fn=fill_cloud_crash,
         args=args,
     )
+
+    # the clouds (speed 1.5, from 0.32 out) meet at the centre after ~0.2, then mix
+    write_config(args, filename, time_end=0.6, snapshots=20)

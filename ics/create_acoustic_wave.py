@@ -18,6 +18,7 @@ from common import (
     build_arg_parser,
     resolve_filename,
     seed_positions_slice,
+    write_config,
     write_ic,
 )
 
@@ -57,16 +58,21 @@ if __name__ == "__main__":
         default_dim=3,
         default_mesh_mode="cartesian",
         default_perturbation=0.05,
+        config=True,
     )
     parser.add_argument("--rho_0", type=float, default=1.0)
     parser.add_argument("--p_0", type=float, default=3.0 / 5.0)
     parser.add_argument("--delta_rho", type=float, default=1.0e-6)
     args = parser.parse_args()
 
+    filename = resolve_filename(args, "acoustic_wave")
     write_ic(
-        filename=resolve_filename(args, "acoustic_wave"),
+        filename=filename,
         n_global=args.n ** args.dimension,
         dimension=args.dimension,
         fill_fn=fill_acoustic_wave,
         args=args,
     )
+
+    # one period: c_s = 1 and the wavelength is the box
+    write_config(args, filename, time_end=1.0)

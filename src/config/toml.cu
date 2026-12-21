@@ -1,13 +1,13 @@
 // implements the reading of a config file in a subset of TOML (toml.h)
 
-#include "toml.h"
+#include "config/toml.h"
 
 #include <algorithm>
 #include <cctype>
 #include <cstdlib>
 #include <sstream>
 
-namespace params::toml {
+namespace config::toml {
 
     namespace {
 
@@ -248,4 +248,4 @@ namespace params::toml {
         return joined;
     }
 
-} // namespace params::toml
+} // namespace config::toml

@@ -30,6 +30,7 @@ from common import (
     build_arg_parser,
     resolve_filename,
     seed_positions_slice,
+    write_config,
     write_ic,
 )
 
@@ -67,16 +68,21 @@ if __name__ == "__main__":
         default_dim=2,
         default_mesh_mode="cartesian",
         default_perturbation=0.01,
+        config=True,
     )
     parser.add_argument("--rho_0", type=float, default=1.0)
     parser.add_argument("--v_0", type=float, default=1.0, help="radial infall speed")
     parser.add_argument("--p_0", type=float, default=1.0e-6)
     args = parser.parse_args()
 
+    filename = resolve_filename(args, "noh")
     write_ic(
-        filename=resolve_filename(args, "noh"),
+        filename=filename,
         n_global=args.n ** args.dimension,
         dimension=args.dimension,
         fill_fn=fill_noh,
         args=args,
     )
+
+    # equivalent to the usual end of the larger box (see above): shock radius 1/9
+    write_config(args, filename, time_end=1.0 / 3.0)

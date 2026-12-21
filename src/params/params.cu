@@ -2,8 +2,8 @@
 
 #include "params/params.h"
 
+#include "config/toml.h"
 #include "logging/logging.h"
-#include "toml.h"
 
 #include <cmath>
 #include <cstdio>
@@ -15,6 +15,8 @@
 #include <sstream>
 
 namespace params {
+
+    namespace toml = config::toml;
 
     namespace {
 

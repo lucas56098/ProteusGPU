@@ -15,6 +15,7 @@ from common import (
     build_arg_parser,
     resolve_filename,
     seed_positions_slice,
+    write_config,
     write_ic,
 )
 
@@ -71,6 +72,7 @@ if __name__ == "__main__":
         default_n=200,
         default_mesh_mode="cartesian",
         fixed={"dimension": 2},
+        config=True,
     )
     parser.add_argument(
         "--conf", type=int, default=1, choices=[1, 2],
@@ -78,10 +80,15 @@ if __name__ == "__main__":
     )
     args = parser.parse_args()
 
+    filename = resolve_filename(args, f"quadshock{args.conf}")
     write_ic(
-        filename=resolve_filename(args, f"quadshock{args.conf}"),
+        filename=filename,
         n_global=args.n ** args.dimension,
         dimension=args.dimension,
         fill_fn=fill_quadshock,
         args=args,
     )
+
+    # the end times of Kurganov & Tadmor: 0.3 (configuration 3) and 0.23 (configuration 5)
+    write_config(args, filename,
+                 time_end=0.3 if args.conf == 1 else 0.23)

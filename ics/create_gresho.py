@@ -14,6 +14,7 @@ from common import (
     build_arg_parser,
     resolve_filename,
     seed_positions_slice,
+    write_config,
     write_ic,
 )
 
@@ -69,6 +70,7 @@ if __name__ == "__main__":
         default_n=800,
         default_mesh_mode="polar_ring",
         fixed={"dimension": 2},
+        config=True,
     )
     parser.add_argument(
         "--broken", action="store_true",
@@ -76,12 +78,14 @@ if __name__ == "__main__":
     )
     args = parser.parse_args()
 
-    filename = "gresho_broken" if args.broken else "gresho"
-
+    filename = resolve_filename(args, "gresho_broken" if args.broken else "gresho")
     write_ic(
-        filename=resolve_filename(args, filename),
+        filename=filename,
         n_global=args.n ** args.dimension,
         dimension=args.dimension,
         fill_fn=fill_gresho,
         args=args,
     )
+
+    # the standard end time; one rotation at the peak of the profile (r = 0.2) takes ~1.26
+    write_config(args, filename, time_end=3.0, snapshots=15)

@@ -95,7 +95,7 @@ for case_folder in "$CASES"/*/; do
 
     ic="$WORK/$case_name/ic.hdf5"
     mkdir -p "$WORK/$case_name"
-    if ! python3 "$ROOT"/$CASE_IC --n "$CASE_N" --filename "$ic" > "$WORK/$case_name/ic.log" 2>&1; then
+    if ! python3 "$ROOT"/$CASE_IC --n "$CASE_N" --filename "$ic" --config /dev/null > "$WORK/$case_name/ic.log" 2>&1; then
         echo "  FAIL  the initial conditions, see $WORK/$case_name/ic.log"
         failed=$((failed + 1))
         trap 'echo "kept in $WORK"' EXIT

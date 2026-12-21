@@ -196,7 +196,7 @@ for case_name in "${CASES[@]}"; do
     mkdir -p "$WORK/$case_name"
     ic="$WORK/$case_name/ic.hdf5"
     # shellcheck disable=SC2086
-    if ! timeout 900 python3 $REPO/$CASE_IC --n "$CASE_N" --filename "$ic" \
+    if ! timeout 900 python3 $REPO/$CASE_IC --n "$CASE_N" --filename "$ic" --config /dev/null \
             >"$WORK/$case_name/ic.log" 2>&1; then
         tail -3 "$WORK/$case_name/ic.log" > "$WORK/$case_name/why"
         fail "$case_name" "" "$WORK/$case_name/why" "IC generation"

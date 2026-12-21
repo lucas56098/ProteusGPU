@@ -5,7 +5,7 @@ CASE_DESC="3D cluster with every astrophysical source"
 CASE_DIM=3
 CASE_N=12
 CASE_TIME_END=0.004
-CASE_IC="ics/create_cluster_3d.py --n_side_center 24 --refine_radius_kpc 100 --n_side_outer 0 --param /dev/null"
+CASE_IC="ics/create_cluster_3d.py --n_side_center 24 --refine_radius_kpc 100 --n_side_outer 0"
 CASE_OPTIONS="astro_physics gravity_static gravity_static_nfw gravity_static_hernquist gravity_static_smbh cooling
 sf_feedback agn_thermal agn_kinetic limiters"
 CASE_PARAMETERS="[astro]

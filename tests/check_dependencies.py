@@ -8,7 +8,8 @@
 
 Rules, for a file of module m (its folder under src/; files directly in src/ belong to main):
     "m/..."         allowed
-    "x/..."         allowed only if m may use x, and then only the public header "x/x.h"
+    "x/..."         allowed only if m may use x, and then only the public header "x/x.h" (or one of
+                    MORE_PUBLIC_HEADERS)
     "file.h"        a private header, which must be in the same folder
     "...cu"         never
     "../..."        never
@@ -59,6 +60,9 @@ MODULE_TABLE = [
     ("app", "integrator", "all below"),
     ("app", "main", "all below"),
 ]
+
+# headers that are public besides "x/x.h": the subset of TOML that params reads the config file with
+MORE_PUBLIC_HEADERS = {"config/toml.h"}
 
 
 def main():
@@ -166,7 +170,7 @@ def include_error(target, path, module, may_use):
         return f'{other} is not a module of the table: "{target}"'
     if other not in may_use[module]:
         return f'{module} may not use {other}: "{target}"'
-    if target != f"{other}/{other}.h":
+    if target != f"{other}/{other}.h" and target not in MORE_PUBLIC_HEADERS:
         return f'only the public header "{other}/{other}.h" of {other} may be included: "{target}"'
     return None
 
@@ -196,6 +200,8 @@ SELF_TEST_CASES = [
     ("cells", "timesteps/timesteps.h", None),
     ("cells", "integrator/integrator.h", "cells may not use integrator"),
     ("math", "config/config.h", None),
+    ("math", "config/toml.h", None),  # one of MORE_PUBLIC_HEADERS
+    ("math", "config/other.h", 'only the public header "config/config.h"'),
     ("math", "device/device.h", "math may not use device"),
     ("gas", "math/math.h", None),
     ("gas", "../math/math.h", 'a path with "../"'),
