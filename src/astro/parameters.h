@@ -22,7 +22,7 @@ namespace astro {
         double black_hole_softening_in_kpc     = 0.0; // smbh_softening
 
         // cooling
-        std::string cooling_table; // cooling_table: rows of temperature in K and rate in erg cm^3 / s
+        std::string cooling_table; // cooling_table: rows of log10 temperature in K and log10 rate in erg cm^3 / s
         double      temperature_floor_in_k = 0.0; // T_floor
 
         // stars

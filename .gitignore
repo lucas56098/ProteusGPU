@@ -35,7 +35,7 @@ improving_the_output.md
 !README.md
 !AI-USAGE.md
 !template_config.toml
-!ics/cooling_table_*.txt
+!data/*.txt
 !tests/*.sh
 !tests/util/*.sh
 !tests/*.txt

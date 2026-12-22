@@ -4,6 +4,7 @@
 
 #include "logging/logging.h"
 
+#include <cmath>
 #include <fstream>
 #include <sstream>
 #include <vector>
@@ -20,10 +21,10 @@ namespace astro {
             const size_t first = line.find_first_not_of(" \t\r\n");
             if (first == std::string::npos || line[first] == '#') continue;
             std::istringstream row(line);
-            double             T, L;
-            if (row >> T >> L) {
-                temperature.push_back(T);
-                rate.push_back(L);
+            double             log_T, log_L;
+            if (row >> log_T >> log_L) {
+                temperature.push_back(std::pow(10.0, log_T));
+                rate.push_back(std::pow(10.0, log_L));
             }
         }
         const int n = (int)temperature.size();

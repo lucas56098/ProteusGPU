@@ -334,7 +334,7 @@ M_BH = {M_BH:.6e}
 smbh_softening = {EPS_SMBH}
 
 # cooling
-cooling_table = "ics/cooling_table_schure2009.txt"
+cooling_table = "data/cooling_schure09.txt"
 T_floor = 1.0e4
 
 # stellar feedback (sf_feedback), Fournier et al. Sect. 2.5
