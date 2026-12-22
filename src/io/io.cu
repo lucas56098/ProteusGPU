@@ -103,18 +103,12 @@ namespace io {
                        n_all);
     }
 
-    // the ranks agree whether the first snapshot is there before any rank writes one
     void prepare_output_directory(const std::string& directory) {
         const bool created = mkdir(directory.c_str(), 0755) == 0;
         if (!created && errno != EEXIST) {
             logging::stop_run("OUTPUT: cannot make the output directory %s", directory.c_str());
         }
         if (created) logging::print("OUTPUT: Created new output directory: %s", directory.c_str());
-        struct stat       status;
-        const std::string first = snapshot_path(directory, 0);
-        if (mpi::on_any_rank(stat(first.c_str(), &status) == 0)) {
-            logging::stop_run("OUTPUT: %s is there already; a run does not write over another one", first.c_str());
-        }
         logging::print("OUTPUT: directory: %s", directory.c_str());
     }
 
@@ -132,6 +126,12 @@ namespace io {
             closedir(folder);
         }
         return mpi::max_over_ranks(last);
+    }
+
+    double snapshot_time(const std::string& directory, int number) {
+        const std::string path = snapshot_path(directory, number);
+        const File        file(open_file_of_cells(path.c_str(), "snapshot"));
+        return header_number<double>(file, path.c_str(), "time");
     }
 
     SnapshotHeader read_snapshot(const std::string& directory, int number, cells::Cells& cells) {

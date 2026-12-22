@@ -1,14 +1,13 @@
 /*=========================================================================
-        _____           _                    _____ _____  _    _
-       |  __ \         | |                  / ____|  __ \| |  | |
-       | |__) | __ ___ | |_ ___ _   _ ___  | |  __| |__) | |  | |
-       |  ___/ '__/ _ \| __/ _ \ | | / __| | | |_ |  ___/| |  | |
-       | |   | | | (_) | ||  __/ |_| \__ \ | |__| | |    | |__| |
-       |_|   |_|  \___/ \__\___|\__,_|___/  \_____|_|     \____/
+                  _____           _
+                 |  __ \         | |
+                 | |__) | __ ___ | |_ ___ _   _ ___
+                 |  ___/ '__/ _ \| __/ _ \ | | / __|
+                 | |   | | | (_) | ||  __/ |_| \__ \
+                 |_|   |_|  \___/ \__\___|\__,_|___/
 
        GPU-accelerated moving mesh hydrodynamics for astrophysics
 ===========================================================================
-Version: 0.8
 Authors: Lucas Schleuss (MPA Garching), Dylan Nelson (ITA Heidelberg)
 ===========================================================================*/
 
@@ -25,11 +24,10 @@ int main(int argc, char* argv[]) {
         const timers::Scope total("TOTAL");
 
         simulation::Simulation sim;
-        setup::begrun(argc, argv, sim);
-
-        integrator::run(sim);
-
-        setup::endrun(sim);
+        if (setup::init(argc, argv, sim)) {
+            integrator::run(sim);
+            setup::finish(sim);
+        }
     }
     mpi::finalize();
     return EXIT_SUCCESS;

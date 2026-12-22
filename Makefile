@@ -255,8 +255,13 @@ check:
 	python3 tests/util/check_dependencies.py src
 	python3 tests/util/check_dependencies.py --self-test
 	python3 src/config/config_options.py --check
+
 	$(CLANG_FORMAT) --dry-run --Werror $(FORMATTED)
 	@echo "format check: every file is formatted"
+
+	@version=$$(sed -n 's/.*VERSION = "\(.*\)";/\1/p' src/setup/setup.h); \
+	grep -q "badge/version-$$version-" README.md || \
+	{ echo "version check: the README badge does not show $$version of src/setup/setup.h"; exit 1; };
 
 # the commit in the hello message; only Makefile and src count as changes. setup.o is built again when it changes
 GIT_PATHS  := Makefile src

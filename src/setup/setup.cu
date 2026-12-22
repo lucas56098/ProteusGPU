@@ -19,27 +19,31 @@ namespace setup {
 
         constexpr double START_TIME = 0.0;
 
-        // where a run starts: its time, the top steps done so far, and the next snapshot
+        // where a run starts: its time, the top steps done so far, the next snapshot, and whether it goes on from one
         struct Start {
             double                time;
             int                   step;
             simulation::Snapshots snapshots;
+            bool                  from_snapshot;
         };
 
         void print_hello();
-        Start read_cells(const params::RunParameters& parameters, cells::Cells& cells);
+        bool time_remains(const params::RunParameters& parameters, int last);
+        Start read_cells(const params::RunParameters& parameters, int last, cells::Cells& cells);
         double reference_radius_of(const params::RunParameters& parameters, const cells::Cells& cells);
 
     } // namespace
 
-    void begrun(int argc, char* argv[], simulation::Simulation& sim) {
+    bool init(int argc, char* argv[], simulation::Simulation& sim) {
         sim.start_of_run = std::chrono::steady_clock::now();
         print_hello();
-        sim.parameters = params::read_parameters(argc, argv);
-        device::init(mpi::node_rank(), mpi::node_size(), sim.parameters.memory_limit_in_gb);
-
+        sim.parameters                          = params::read_parameters(argc, argv);
         const params::RunParameters& parameters = sim.parameters;
-        const Start                  start      = read_cells(parameters, sim.cells);
+        const int                    last       = io::last_snapshot_number(parameters.output_directory);
+        if (!time_remains(parameters, last)) return false;
+        device::init(mpi::node_rank(), mpi::node_size(), parameters.memory_limit_in_gb);
+
+        const Start start = read_cells(parameters, last, sim.cells);
         {
             // static gravitational potentials: convert from astrophysical to code units
             gravity_static::Parameters gravity = parameters.gravity_static;
@@ -82,7 +86,7 @@ namespace setup {
         if constexpr (config::regularization_speed_by_volume > 0.0) {
             sim.mesh.set_reference_radius(reference_radius_of(parameters, sim.cells));
         }
-        if (parameters.from_last_snapshot) {
+        if (start.from_snapshot) {
             logging::print("HYDRO: restarted from t = %g (snap_num = %d, step = %d, nranks = %d, n_global = %lld)",
                            start.time,
                            start.snapshots.number,
@@ -95,7 +99,7 @@ namespace setup {
         device::print_max_memory_usage();
 
         sim.sync = timesteps::first_sync(start.time);
-        if (!parameters.from_last_snapshot) {
+        if (!start.from_snapshot) {
             const timers::Scope timer("IO_SNAPSHOT");
             io::prepare_output_directory(parameters.output_directory);
             if (parameters.write_snapshots)
@@ -114,11 +118,11 @@ namespace setup {
         sim.snapshots  = start.snapshots;
         sim.step       = start.step;
         sim.start_time = start.time;
-        sim.profile =
-            parameters.from_last_snapshot ? "profile_" + std::to_string(start.step) + ".hdf5" : "profile.hdf5";
+        sim.profile    = start.from_snapshot ? "profile_" + std::to_string(start.step) + ".hdf5" : "profile.hdf5";
+        return true;
     }
 
-    void endrun(const simulation::Simulation& sim) {
+    void finish(const simulation::Simulation& sim) {
         logging::print("\nHYDRO: Finished after %d steps at t = %g", sim.step, sim.sync.time);
         if constexpr (config::profiling)
             io::write_profile(sim.parameters.output_directory, sim.profile, profile::profile_of_run());
@@ -135,19 +139,19 @@ namespace setup {
             const char* const LINE = "==========================================================================";
             logging::print("%s", LINE);
             logging::print("%s", R"(
-          _____           _                    _____ _____  _    _
-         |  __ \         | |                  / ____|  __ \| |  | |
-         | |__) | __ ___ | |_ ___ _   _ ___  | |  __| |__) | |  | |
-         |  ___/ '__/ _ \| __/ _ \ | | / __| | | |_ |  ___/| |  | |
-         | |   | | | (_) | ||  __/ |_| \__ \ | |__| | |    | |__| |
-         |_|   |_|  \___/ \__\___|\__,_|___/  \_____|_|     \____/
+                  _____           _
+                 |  __ \         | |
+                 | |__) | __ ___ | |_ ___ _   _ ___
+                 |  ___/ '__/ _ \| __/ _ \ | | / __|
+                 | |   | | | (_) | ||  __/ |_| \__ \
+                 |_|   |_|  \___/ \__\___|\__,_|___/
 )");
             logging::print("       GPU-accelerated moving mesh hydrodynamics for astrophysics");
             logging::print("%s", LINE);
 #ifdef GIT_DIFFSTAT
-            logging::print("Version: 0.8 (commit %s, %s)", GIT_COMMIT, GIT_DIFFSTAT);
+            logging::print("Version: %s (commit %s, %s)", VERSION, GIT_COMMIT, GIT_DIFFSTAT);
 #else
-            logging::print("Version: 0.8 (commit %s)", GIT_COMMIT);
+            logging::print("Version: %s (commit %s)", VERSION, GIT_COMMIT);
 #endif
             logging::print("Build date: %s %s", __DATE__, __TIME__);
             logging::print("Authors: Lucas Schleuss (MPA Garching), Dylan Nelson (ITA Heidelberg)");
@@ -163,24 +167,36 @@ namespace setup {
             }
         }
 
-        // reads the initial conditions, or on a restart the last snapshot; the next one is due output_dt after it
-        Start read_cells(const params::RunParameters& parameters, cells::Cells& cells) {
+        // false, with a warning, if the last snapshot (number last, -1 for none) is at time_end or later; collective
+        bool time_remains(const params::RunParameters& parameters, int last) {
+            if (last < 0) return true;
+            const double last_time = io::snapshot_time(parameters.output_directory, last);
+            if (last_time < parameters.time_end) return true;
+            logging::warn("RESTART: snapshot_%d in %s is at t = %g, at or after time_end = %g; no time remains to run "
+                          "(raise time_end to go on)",
+                          last,
+                          parameters.output_directory.c_str(),
+                          last_time,
+                          parameters.time_end);
+            return false;
+        }
+
+        // snapshot number last if there is one (last >= 0), else the initial conditions; the next snapshot is due
+        // output_dt after it
+        Start read_cells(const params::RunParameters& parameters, int last, cells::Cells& cells) {
             const timers::Scope timer("READ");
-            if (!parameters.from_last_snapshot) {
+            if (last < 0) {
                 if constexpr (config::acoustic_test) {
                     io::make_acoustic_wave(
                         parameters.acoustic_cells_per_wave, parameters.acoustic_waves_per_side, cells);
                 } else {
                     io::read_initial_conditions(parameters.ic_file.c_str(), cells);
                 }
-                return Start{START_TIME, 0, simulation::Snapshots{1, START_TIME + parameters.output_dt}};
-            }
-            const int last = io::last_snapshot_number(parameters.output_directory);
-            if (last < 0) {
-                logging::stop_run("RESTART: no snapshot in %s to go on from", parameters.output_directory.c_str());
+                return Start{START_TIME, 0, simulation::Snapshots{1, START_TIME + parameters.output_dt}, false};
             }
             const io::SnapshotHeader header = io::read_snapshot(parameters.output_directory, last, cells);
-            return Start{header.time, header.step, simulation::Snapshots{last + 1, header.time + parameters.output_dt}};
+            return Start{
+                header.time, header.step, simulation::Snapshots{last + 1, header.time + parameters.output_dt}, true};
         }
 
         // radius of a cell of vol_ref_cell_size, without it of the mean cell of the box; collective

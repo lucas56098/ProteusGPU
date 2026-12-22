@@ -124,11 +124,9 @@ for case_folder in "$CASES"/*/; do
         # three snapshots: at the start, halfway and at the end
         half_time=$(awk -v t="$CASE_TIME_END" 'BEGIN { printf "%.17g", t / 2 }')
 
-        # a restart starts in a folder with the snapshots of the reference up to the one halfway
-        restart=()
+        # a restart starts in a folder with the snapshots of the reference up to the one halfway, and goes on from it
         if [[ "$name" == restart_* ]]; then
             cp "$reference/snapshot_0.hdf5" "$reference/snapshot_1.hdf5" "$out/"
-            restart=(1)
         fi
 
         launch=()
@@ -147,7 +145,7 @@ for case_folder in "$CASES"/*/; do
         } > "$out/config.toml"; then
             problem="the config file of the run"
         elif ! OMP_NUM_THREADS=$n_threads ${launch[@]+"${launch[@]}"} "$exe" "$out/config.toml" \
-            ${restart[@]+"${restart[@]}"} > "$out/run.log" 2>&1; then
+            > "$out/run.log" 2>&1; then
             problem="the run, see $out/run.log"
             details="$out/run.log"
         elif [ -z "$reference" ]; then

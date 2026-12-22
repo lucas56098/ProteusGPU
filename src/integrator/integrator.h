@@ -8,7 +8,7 @@ namespace simulation {
 
 namespace integrator {
 
-    // from the state begrun left in sim up to time_end; collective
+    // from the state setup::init left in sim up to time_end; collective
     void run(simulation::Simulation& sim);
 
 } // namespace integrator

@@ -8,7 +8,6 @@
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
-#include <cstring>
 #include <fstream>
 #include <limits>
 #include <set>
@@ -80,15 +79,11 @@ namespace params {
 
     // every parameter of a run: its section and key in the file, its range, what it means
     RunParameters read_parameters(int argc, char* argv[]) {
-        const bool flag_is_known = argc == 2 || (argc == 3 && (!strcmp(argv[2], "0") || !strcmp(argv[2], "1")));
-        if (!flag_is_known) {
-            logging::stop_run("INPUT: start a run as %s <config file> [1 to go on from the last snapshot]", argv[0]);
-        }
+        if (argc != 2) logging::stop_run("INPUT: start a run as %s <config file>", argv[0]);
         const char*   path = argv[1];
         ParameterFile file(path);
         file.stop_if_built_with_other_options();
         RunParameters run;
-        run.from_last_snapshot = argc == 3 && !strcmp(argv[2], "1");
 
         Section run_section = file.section("run");
         if constexpr (config::acoustic_test) {

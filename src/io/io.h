@@ -18,7 +18,7 @@ namespace io {
     // ACOUSTIC_TEST: the same from the acoustic wave made in the code (acoustic_wave.h) instead of a file
     void make_acoustic_wave(long cells_per_wave, long waves_per_side, cells::Cells& cells);
 
-    // makes the output directory; stops the run if it already holds a first snapshot; collective
+    // makes the output directory if it is not there; collective
     void prepare_output_directory(const std::string& directory);
 
     // number of the last snapshot in the directory, -1 if there is none; collective
@@ -29,6 +29,9 @@ namespace io {
         double time;
         int    step;
     };
+
+    // the time in the header of snapshot_<number>.hdf5; collective
+    double snapshot_time(const std::string& directory, int number);
 
     // reads snapshot_<number>.hdf5 into cells, with the ids, pressures and mesh velocities of the file; collective
     SnapshotHeader read_snapshot(const std::string& directory, int number, cells::Cells& cells);

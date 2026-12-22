@@ -1,6 +1,6 @@
 #pragma once
 
-// Everything a run works on: begrun fills it, the loop of the integrator goes on with it.
+// Everything a run works on: init fills it, the loop of the integrator goes on with it.
 
 #include "astro/astro.h"
 #include "cells/cells.h"

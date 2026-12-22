@@ -14,7 +14,6 @@ namespace params {
         std::string ic_file;
         std::string output_directory;
         double      output_dt           = 0.0; // time between two snapshots
-        bool        from_last_snapshot  = false; // go on from the last snapshot in output_directory
         bool        write_snapshots     = true; // false: only the profile, as for timing runs
         double      time_end            = 0.0;
         double      cfl_fraction        = 0.0; // the share of its CFL step a cell takes
@@ -33,7 +32,7 @@ namespace params {
         astro::Parameters astro;
     };
 
-    // reads the command line, <config file> [0|1, 1 to restart], and the file; stops the run if anything is wrong, or
+    // reads the command line, <config file>, and the file; stops the run if anything is wrong, or
     // if the [options] of the file are not the ones of this build (other [build] options only give a warning)
     RunParameters read_parameters(int argc, char* argv[]);
 
