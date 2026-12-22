@@ -87,7 +87,7 @@ namespace integrator {
                                         timesteps::Half         half,
                                         const mesh::CellList&   with_faces,
                                         const double*           limit_by,
-                                        double*                 exposure_out);
+                                        double*                 mass_loss_out);
         void print_limited_fluxes(simulation::Simulation& sim);
         void write_snapshot_if_due(simulation::Simulation& sim);
         double seconds_left(const simulation::Simulation& sim);
@@ -191,25 +191,25 @@ namespace integrator {
             {
                 const timers::Scope timer("GRAD");
                 gradients::compute_gradients(
-                    on_mesh, state, sim.cells.mesh_velocity.data(), at_sync, active, gradients);
+                    active, on_mesh, state, sim.cells.mesh_velocity.data(), at_sync, gradients);
             }
             if constexpr (config::moving_mesh) {
                 const timers::Scope timer("MESH_VELOCITY");
-                mesh_motion::mesh_velocities(on_mesh, state, gradients.density, active, sim.cells.mesh_velocity.data());
+                mesh_motion::mesh_velocities(active, on_mesh, state, gradients.density, sim.cells.mesh_velocity.data());
                 if constexpr (config::individual_timesteps) {
                     sim.top.remember_fastest_mesh_speed(active, sim.cells.mesh_velocity.data());
                 }
             }
 
             // the neighbours on other ranks get the gradients, mesh velocities and masses before the fluxes
-            hydro::masses_at_start_of_step(on_mesh, state, active, sim.cells.step_mass.data());
+            hydro::masses_at_start_of_step(active, on_mesh, state, sim.cells.step_mass.data());
             {
                 const timers::Scope timer("GHOST_CELLS");
                 cells::copy_gradients_to_ghost_cells(sim.cells, sim.ghosts, active);
             }
             {
                 const timers::Scope timer("PRIM_TO_CONS");
-                hydro::conserved_from_primitive(on_mesh, state, active, conserved);
+                hydro::conserved_from_primitive(active, on_mesh, state, conserved);
             }
             {
                 const timers::Scope timer("FLUX");
@@ -232,7 +232,7 @@ namespace integrator {
             {
                 const timers::Scope timer("CFL");
                 hydro::cfl_steps(
-                    on_mesh, state, cells.mesh_velocity.data(), parameters.cfl_fraction, list, cells.cfl_step.data());
+                    list, on_mesh, state, cells.mesh_velocity.data(), parameters.cfl_fraction, cells.cfl_step.data());
                 sources.shorten_cfl_steps_near_the_agn(list,
                                                        cells.position.data(),
                                                        state,
@@ -462,7 +462,7 @@ namespace integrator {
             {
                 const timers::Scope            timer("CONS_TO_PRIM");
                 const hydro::ThermalFloorCount floored = hydro::primitive_from_conserved(
-                    on_mesh, conserved, of_sync.active, sim.sources.lowest_specific_energy(), state);
+                    of_sync.active, on_mesh, conserved, sim.sources.lowest_specific_energy(), state);
                 sim.floored_cells += floored.cells;
                 sim.floor_energy += floored.energy;
             }
@@ -476,13 +476,13 @@ namespace integrator {
             }
             {
                 const timers::Scope timer("UNPHYS_CHECK");
-                hydro::stop_if_unphysical(state, conserved, of_sync.active);
+                hydro::stop_if_unphysical(of_sync.active, state, conserved);
             }
         }
 
-        // optimistic: the fluxes without the limiter, which give the exposures; only if a cell on some rank would lose
-        // too much does every cell of the list go back to its conserved variables before, and the fluxes are taken
-        // again with the limiter, once the ghost cells have the exposures. The first half decides at TIME
+        // optimistic: the fluxes without the limiter, which give the mass losses; only if a cell on some rank would
+        // lose too much does every cell of the list go back to its conserved variables before, and the fluxes are taken
+        // again with the limiter, once the ghost cells have the mass losses. The first half decides at TIME
         // (go_to_next_sync), this second one at once; collective
         void apply_limited_fluxes(simulation::Simulation& sim, timesteps::Half half, const mesh::CellList& with_faces) {
             if (mpi::sum_over_ranks(try_fluxes(sim, half, with_faces)) > 0)
@@ -494,11 +494,10 @@ namespace integrator {
         long long try_fluxes(simulation::Simulation& sim, timesteps::Half half, const mesh::CellList& with_faces) {
             sim.cells.conserved_backup.grow_to_at_least(with_faces.n);
             hydro::save_conserved(with_faces, cells::conserved_of(sim.cells), sim.cells.conserved_backup.data());
-            const hydro::FluxCount count =
-                fluxes_of_half(sim, half, with_faces, nullptr, sim.cells.outflow_exposure.data());
+            const hydro::FluxCount count = fluxes_of_half(sim, half, with_faces, nullptr, sim.cells.mass_loss.data());
             sim.fluxes += count.faces;
             sim.flux_passes++;
-            return hydro::count_over_exposed(with_faces, sim.cells.step_mass.data(), sim.cells.outflow_exposure.data());
+            return hydro::count_too_much_mass_loss(with_faces, sim.cells.step_mass.data(), sim.cells.mass_loss.data());
         }
 
         // the same fluxes again from the backup, with the limiter; the faces were counted by the try; collective
@@ -506,9 +505,8 @@ namespace integrator {
                                       timesteps::Half         half,
                                       const mesh::CellList&   with_faces) {
             hydro::restore_conserved(with_faces, sim.cells.conserved_backup.data(), cells::conserved_of(sim.cells));
-            cells::copy_outflow_exposure_to_ghost_cells(sim.cells, sim.ghosts);
-            const hydro::FluxCount count =
-                fluxes_of_half(sim, half, with_faces, sim.cells.outflow_exposure.data(), nullptr);
+            cells::copy_mass_loss_to_ghost_cells(sim.cells, sim.ghosts);
+            const hydro::FluxCount count = fluxes_of_half(sim, half, with_faces, sim.cells.mass_loss.data(), nullptr);
             sim.limited_fluxes += count.limited;
             sim.redone_passes++;
         }
@@ -517,8 +515,9 @@ namespace integrator {
                                         timesteps::Half         half,
                                         const mesh::CellList&   with_faces,
                                         const double*           limit_by,
-                                        double*                 exposure_out) {
-            return hydro::apply_fluxes(sim.mesh.pointers(),
+                                        double*                 mass_loss_out) {
+            return hydro::apply_fluxes(with_faces,
+                                       sim.mesh.pointers(),
                                        cells::primitive_of(sim.cells),
                                        cells::gradients_of(sim.cells),
                                        sim.cells.mesh_velocity.data(),
@@ -527,8 +526,7 @@ namespace integrator {
                                        sim.sources.lowest_specific_energy(),
                                        sim.cells.step_mass.data(),
                                        limit_by,
-                                       exposure_out,
-                                       with_faces,
+                                       mass_loss_out,
                                        cells::conserved_of(sim.cells));
         }
 

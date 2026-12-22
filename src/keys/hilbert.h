@@ -1,37 +1,55 @@
 #pragma once
 
-// how the Hilbert keys are computed (included by keys.h)
+//  Keys module: implementation of Hilbert keys
 
 #include "morton.h"
 
 namespace keys {
 
+    /* ---- constants and helpers ---- */
+
+    constexpr int          BOX_BITS      = GRID_BITS - 1;          // bits per axis in the box (half of the grid)
+    constexpr unsigned int LAST_BOX_CELL = (1u << BOX_BITS) - 1;   // last grid cell in the box
+    static_assert(BOX_BITS == HILBERT_LEVELS, "a cube of the last level is one cell of the grid");
+
+    // helpers (defined at end of file)
     HD inline uint64_t hilbert_index(unsigned int cell[config::dim], int bits);
     HD inline unsigned int box_cell(double x);
 
-    // the box [0, 1) is the middle half of the grid, so one bit less per axis
-    constexpr int          BOX_BITS      = GRID_BITS - 1;
-    constexpr unsigned int LAST_BOX_CELL = (1u << BOX_BITS) - 1;
-    static_assert(BOX_BITS == HILBERT_LEVELS, "a cube of the last level is one cell of the grid");
+    /* ---- Hilbert keys ---- */
 
+    // calc Hilbert key of a point in [0, 1)
     HD inline uint64_t hilbert_key(const Vec& p) {
+
+        // grid cell of the point in the box
         unsigned int cell[config::dim];
         for (int d = 0; d < config::dim; d++)
             cell[d] = box_cell(p[d]);
+
         return hilbert_index(cell, BOX_BITS);
     }
 
+    // calc first and last Hilbert key of a cube (side 2^-level, corner at corner * 2^-level)
     HD inline void hilbert_keys_of_cube(int level, const unsigned int* corner, uint64_t* first, uint64_t* last) {
-        const int    unused_bits = config::dim * (HILBERT_LEVELS - level);
+
+        // number of key bits below the level of the cube
+        const int unused_bits = config::dim * (HILBERT_LEVELS - level);
+
+        // copy corner (hilbert_index changes it)
         unsigned int cell[config::dim];
         for (int d = 0; d < config::dim; d++)
             cell[d] = corner[d];
+
+        // first key: index of the cube, shifted up; last key: first key + all lower bits set
         *first = (level == 0) ? 0 : hilbert_index(cell, level) << unused_bits;
         *last  = *first + ((1ull << unused_bits) - 1);
     }
 
-    // Hilbert index of a cell with the given bits per axis, after Skilling (2004); changes cell
+    /* ---- helpers ---- */
+
+    // calc Hilbert index of a grid cell with given bits per axis (Skilling 2004, changes cell)
     HD inline uint64_t hilbert_index(unsigned int cell[config::dim], int bits) {
+
         const unsigned int highest_bit = 1u << (bits - 1);
 
         // Skilling's AxesToTranspose: from the highest bit down, invert or exchange the lower bits
@@ -57,15 +75,18 @@ namespace keys {
         for (int d = 0; d < config::dim; d++)
             cell[d] ^= flip;
 
+        // interleave bits of all axes into the index (highest bit first)
         uint64_t index = 0;
         for (int b = bits - 1; b >= 0; b--)
             for (int d = 0; d < config::dim; d++)
                 index = (index << 1) | ((cell[d] >> b) & 1u);
+
         return index;
     }
 
-    // cell of x on the grid of the box; the edge cell outside [0, 1)
+    // get grid cell of x in the box (edge cells outside [0, 1))
     HD inline unsigned int box_cell(double x) {
+
         const unsigned int cell = grid_cell(x);
         if (cell < CELLS_BELOW_BOX) return 0;
         return (cell - CELLS_BELOW_BOX > LAST_BOX_CELL) ? LAST_BOX_CELL : cell - CELLS_BELOW_BOX;

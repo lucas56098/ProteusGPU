@@ -1,15 +1,16 @@
 #pragma once
 
-// The Riemann flux between two gas states, from an HLLC solver.
+//  Riemann module:
+//      - calculates flux through face between two gas states (HLLC solver)
 
 #include "gas/gas.h"
 
 namespace riemann {
 
-    // flux of a left and a right state, both in the frame of the face
+    // calc HLLC flux through face (in face frame, normal along x)
     HD inline gas::Flux hllc(const gas::Primitive& left, const gas::Primitive& right);
 
 } // namespace riemann
 
-// how the solver works
+// HLLC solver
 #include "hllc.h"

@@ -181,8 +181,8 @@ namespace params {
                     "smbh_softening", SMALLEST_POSITIVE, NO_UPPER_END, "the softening of the black hole in kpc");
             }
             if constexpr (config::cooling) {
-                astro.cooling_table =
-                    section.text("cooling_table", "the cooling table: log10 temperature in K, log10 rate in erg cm^3/s");
+                astro.cooling_table = section.text(
+                    "cooling_table", "the cooling table: log10 temperature in K, log10 rate in erg cm^3/s");
                 astro.temperature_floor_in_k =
                     section.number("T_floor", SMALLEST_POSITIVE, NO_UPPER_END, "the lowest temperature in K");
             }

@@ -1,6 +1,6 @@
 #pragma once
 
-// Who steps when: the top step and its ticks, the step of every cell, the syncs, and the shares of the faces.
+// Who steps when: the top step and its ticks, the step of every cell, the syncs, and the times of the faces.
 
 #include "config/config.h"
 #include "device/device.h"
@@ -39,8 +39,8 @@ namespace timesteps {
         HD double operator[](int cell) const { return of_cell ? of_cell[cell] : every; }
     };
 
-    struct FaceShare {
-        double time; // the time its flux counts for, never below 0; 0: no flux at this sync
+    struct FaceTimes {
+        double dt; // the time its flux counts for, never below 0; 0: no flux at this sync
         double since_start_of_cell; // how far each side is predicted: the time since its step began
         double since_start_of_neighbour;
     };
@@ -177,8 +177,8 @@ namespace timesteps {
     // work of every cell in the top step, in half cell steps: the steps of its last bin, and half a step for the build
     void work_of_cells(const CellSteps& steps, int n_cells, long* work);
 
-    // share of the face between cell and neighbour in this half of its flux
-    HD inline FaceShare face_share(const StepPointers& steps, int cell, int neighbour, Half half);
+    // times of the face between cell and neighbour in this half of its flux
+    HD inline FaceTimes face_times(const StepPointers& steps, int cell, int neighbour, Half half);
 
     // time since the step of a cell or ghost cell began, and the tick it began at
     HD inline double since_start(const StepPointers& steps, int cell);
@@ -196,4 +196,4 @@ namespace timesteps {
 
 } // namespace timesteps
 
-#include "face_share.h"
+#include "face_times.h"

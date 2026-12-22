@@ -21,7 +21,8 @@ AlignConsecutiveAssignments: true
 AlignConsecutiveDeclarations:
   Enabled: true
   AlignFunctionDeclarations: false
-AlignTrailingComments: false
+AlignTrailingComments:
+  Kind: Leave
 BinPackArguments: false
 BinPackParameters: false
 AllowAllParametersOfDeclarationOnNextLine: false

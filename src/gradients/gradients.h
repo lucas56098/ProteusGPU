@@ -1,6 +1,8 @@
 #pragma once
 
-// Limited gradients of the primitive variables, and the state of a cell predicted to a point and a time.
+//  Gradients module:
+//      - calculates limited gradients of primvars (least squares fit over neighbours)
+//      - predicts primvars of a cell at another point and time
 
 #include "gas/gas.h"
 #include "mesh/mesh.h"
@@ -8,15 +10,17 @@
 
 namespace gradients {
 
-    // the gradients of one cell; anchor, the centroid relative to the seed, is where they were taken
+    /* ---- gradient state ---- */
+
+    // stores gradients of the primvars of a cell
     struct Gradient {
         Vec density;
-        Vec velocity[config::dim]; // velocity[d]: gradient of component d
+        Vec velocity[config::dim]; // velocity[d] = gradient of velocity component d
         Vec pressure;
-        Vec anchor;
+        Vec anchor;                // where gradients were calculated (cell centroid, relative to seed)
     };
 
-    // one array per variable, for kernels
+    // stores pointers to the gradient arrays of all cells (for GPU kernels)
     struct GradientPointers {
         Vec* density;
         Vec* velocity[config::dim];
@@ -24,22 +28,33 @@ namespace gradients {
         Vec* anchor;
     };
 
+    /* ---- load and store ---- */
+
+    // load gradients of a cell from the arrays
     HD inline Gradient load(const GradientPointers& gradients, int cell);
+
+    // store gradients of a cell into the arrays
     HD inline void store(const GradientPointers& gradients, int cell, const Gradient& value);
 
-    // limited least-squares gradient of every cell of the list; state holds the cells first, then the ghost cells
-    void compute_gradients(const mesh::MeshPointers&      mesh,
-                           const gas::PrimitivePointers&  state,
-                           const Vec*                     mesh_velocity,
-                           const timesteps::StepPointers& steps,
-                           const mesh::CellList&          cells,
-                           const GradientPointers&        gradients);
+    /* ---- calc gradients ---- */
 
-    // state at r from the anchor, dt later, to first order; w itself if density or pressure would not stay positive;
-    // on a moving mesh r also carries the motion of the gas over dt
-    HD inline gas::Primitive predicted(const gas::Primitive& w, const Gradient& gradient, const Vec& r, double dt);
+    // calc limited gradients for all cells in list
+    void compute_gradients(const mesh::CellList&          cells,
+                           const mesh::MeshPointers&      mesh,
+                           const gas::PrimitivePointers&  state,      // primvars (cells first, then ghost cells)
+                           const Vec*                     mesh_velocity,
+                           const timesteps::StepPointers& steps,      // timesteps of cells
+                           const GradientPointers&        gradients); // out: gradients
+
+    /* ---- prediction ---- */
+
+    // predict primvars at a point and dt later (keeps w if density or pressure would get <= 0)
+    HD inline gas::Primitive predicted(const gas::Primitive& w,
+                                       const Gradient&       gradient,
+                                       const Vec&            from_anchor, // point (moving mesh: incl. gas motion)
+                                       double                dt);
 
 } // namespace gradients
 
-// how load, store and predicted work
+// implementation of load, store and prediction
 #include "prediction.h"
