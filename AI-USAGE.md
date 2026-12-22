@@ -4,7 +4,7 @@ PROTEUS was developed with the help of AI coding tools, which for transparency a
 fully disclosed here. This file does not make any statement about papers/thesis written 
 related to PROTEUS, so please refer to the individual acknowledgements there.
 
-The **Claude Opus** models (4.6 - 5.5) of **[Anthropic](https://claude.com/claude-code)** 
+The **Claude Opus** models (4.6 - 5.6) of **[Anthropic](https://claude.com/claude-code)** 
 (VS Code / CLI extension) were used in agentic mode in this codebase, with every commit 
 being manually audited, refined and approved by the author.
 
