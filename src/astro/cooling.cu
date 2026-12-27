@@ -13,7 +13,7 @@ namespace astro {
 
     /* ---- table ---- */
 
-    // read cooling table (rows of log10 T and log10 rate, at least 2)
+    // read cooling table (rows of log10 T, log10 Lambda_N, log10 Lambda_hd per n_H^2, at least 2)
     void read_cooling_table(const std::string& path, CoolingTable& table) {
 
         // open file
@@ -27,8 +27,8 @@ namespace astro {
             const size_t first = line.find_first_not_of(" \t\r\n");
             if (first == std::string::npos || line[first] == '#') continue;
             std::istringstream row(line);
-            double             log_T, log_L;
-            if (row >> log_T >> log_L) {
+            double             log_T, log_N, log_L;
+            if (row >> log_T >> log_N >> log_L) {
                 temperature.push_back(std::pow(10.0, log_T));
                 rate.push_back(std::pow(10.0, log_L));
             }

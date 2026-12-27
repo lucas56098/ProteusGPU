@@ -1,7 +1,7 @@
 #pragma once
 
 //  Astro module: radiative cooling
-//      - reads the cooling table (rate is a power law between its rows)
+//      - reads the cooling table (rate per n_H^2, a power law between its rows)
 //      - cools gas exactly over a step (Townsend 2009), down to a temperature floor
 
 #include "astro/gas_of_cell.h"
@@ -38,7 +38,7 @@ namespace astro {
         double        scaled_time_per_density_and_time; // change of Y per density and time
     };
 
-    // read cooling table (rows of log10 T and log10 rate, at least 2)
+    // read cooling table (rows of log10 T, log10 Lambda_N, log10 Lambda_hd per n_H^2, at least 2)
     void read_cooling_table(const std::string& path, CoolingTable& table);
 
     // make cooling for kernels from parameters and table
@@ -58,11 +58,11 @@ namespace astro {
         cooling.temperature_floor          = parameters.temperature_floor_in_k;
         cooling.kelvin_per_specific_energy = units.kelvin_per_specific_energy;
 
-        // change of Y per density and time
+        // change of Y per density and time (loss rate n_H^2 Lambda)
         cooling.scaled_time_per_density_and_time =
             (cooling.hottest_rate / cooling.hottest_temperature) * (config::adiabatic_index - 1.0) *
-            MEAN_MOLECULAR_WEIGHT * HYDROGEN_MASS_FRACTION * units.density_in_g_per_cm3 * units.time_in_s /
-            (MASS_PER_ELECTRON * BOLTZMANN_CONSTANT * PROTON_MASS);
+            MEAN_MOLECULAR_WEIGHT * HYDROGEN_MASS_FRACTION * HYDROGEN_MASS_FRACTION * units.density_in_g_per_cm3 *
+            units.time_in_s / (BOLTZMANN_CONSTANT * PROTON_MASS);
         return cooling;
     }
 
@@ -121,16 +121,16 @@ namespace astro {
 
     /* ---- cooling ---- */
 
-    // cool gas over time (gas at or below temperature floor stays)
+    // cool gas over time (gas at or below temperature floor or coolest row stays)
     HD inline void cool(const Cooling& c, double time, CellGas& gas) {
 
         // return if no internal energy
         const double internal = internal_energy(gas);
         if (internal <= 0.0) return;
 
-        // return if at or below temperature floor
+        // return if at or below temperature floor or coolest row (no cooling below the table)
         const double T = c.kelvin_per_specific_energy * (internal / gas.density);
-        if (T <= c.temperature_floor) return;
+        if (T <= c.temperature_floor || T <= c.temperature[0]) return;
 
         // step in Y over time, then back to temperature (at least floor)
         double T_new = temperature_of_scaled_time(

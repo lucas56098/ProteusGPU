@@ -19,7 +19,6 @@ namespace astro {
     constexpr double GRAVITATIONAL_CONSTANT     = 6.67430e-8;                             // cm^3 / (g s^2)
     constexpr double HYDROGEN_MASS_FRACTION     = 0.76;                                   // ionised primordial gas
     constexpr double MEAN_MOLECULAR_WEIGHT      = 0.6;                                    // in proton masses
-    constexpr double MASS_PER_ELECTRON          = 2.0 / (1.0 + HYDROGEN_MASS_FRACTION);   // in proton masses
 
     /* ---- code units ---- */
 

@@ -222,7 +222,8 @@ namespace params {
             // cooling
             if constexpr (config::cooling) {
                 astro.cooling_table = section.text(
-                    "cooling_table", "the cooling table: log10 temperature in K, log10 rate in erg cm^3/s");
+                    "cooling_table",
+                    "the cooling table: log10 T in K, log10 Lambda_N and Lambda_hd (per n_H^2) in erg cm^3/s");
                 astro.temperature_floor_in_k =
                     section.number("T_floor", SMALLEST_POSITIVE, NO_UPPER_END, "the lowest temperature in K");
             }
