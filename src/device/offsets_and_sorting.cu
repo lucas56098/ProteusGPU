@@ -1,4 +1,4 @@
-// implements offsets_from_counts and sort_by_key (device.h); integers, so CUB and the standard library agree
+//  Device module: implementation of offsets_from_counts and sort_by_key (integers, so CUB and std agree)
 
 #include "device/device.h"
 
@@ -11,8 +11,11 @@
 
 namespace device {
 
+    /* ---- helpers ---- */
+
     namespace {
 
+        // helpers (defined at end of file)
         template <typename Integer> Integer offsets_and_total(long n, const Integer* counts, Integer* offsets);
         template <typename Integer> void sort_pairs(long n, uint64_t* keys, Integer* values);
         template <typename Integer>
@@ -24,6 +27,9 @@ namespace device {
 
     } // namespace
 
+    /* ---- offsets and sorting ---- */
+
+    // offsets[i] = sum of counts before i (returns the total)
     int offsets_from_counts(long n, const int* counts, int* offsets) {
         return offsets_and_total(n, counts, offsets);
     }
@@ -31,6 +37,7 @@ namespace device {
         return offsets_and_total(n, counts, offsets);
     }
 
+    // sort keys and move values along (same keys keep their order)
     void sort_by_key(long n, uint64_t* keys, int* values) {
         sort_pairs(n, keys, values);
     }
@@ -38,16 +45,20 @@ namespace device {
         sort_pairs(n, keys, values);
     }
 
+    /* ---- helpers ---- */
+
     namespace {
 
+        // calc offsets and total
         template <typename Integer> Integer offsets_and_total(long n, const Integer* counts, Integer* offsets) {
+
             if (n <= 0) return 0;
+
 #ifdef CUDA
+            // GPU: CUB (first asks how much temp memory it needs)
             {
                 const timers::Scope timer("GPU", timers::Type::gpu);
-
-                // CUB first says how much temporary memory it needs
-                size_t temporary_bytes = 0;
+                size_t              temporary_bytes = 0;
                 stop_on_cuda_error(cub::DeviceScan::ExclusiveSum(nullptr, temporary_bytes, counts, offsets, n),
                                    "offsets_from_counts");
                 void* temporary = allocate_temporary((long)temporary_bytes);
@@ -57,37 +68,46 @@ namespace device {
                 free_temporary(temporary, (long)temporary_bytes);
             }
 #else
+            // CPU: standard library
             std::exclusive_scan(counts, counts + n, offsets, Integer(0));
 #endif
+
+            // total = last offset + last count
             Integer last_offset, last_count;
             copy_bytes(&last_offset, offsets + n - 1, (long)sizeof(Integer));
             copy_bytes(&last_count, counts + n - 1, (long)sizeof(Integer));
             return last_offset + last_count;
         }
 
+        // sort keys and values (through temp arrays)
         template <typename Integer> void sort_pairs(long n, uint64_t* keys, Integer* values) {
+
             if (n <= 1) return;
             const long key_bytes     = n * (long)sizeof(uint64_t);
             const long value_bytes   = n * (long)sizeof(Integer);
             uint64_t*  sorted_keys   = static_cast<uint64_t*>(allocate_temporary(key_bytes));
             Integer*   sorted_values = static_cast<Integer*>(allocate_temporary(value_bytes));
 
+            // sort into temp arrays, copy back
             sort_into(n, keys, values, sorted_keys, sorted_values);
             copy_bytes(keys, sorted_keys, key_bytes);
             copy_bytes(values, sorted_values, value_bytes);
 
+            // free temp memory
             free_temporary(sorted_values, value_bytes);
             free_temporary(sorted_keys, key_bytes);
         }
 
-        // both keep equal keys in their order
+        // sort into new arrays (both ways keep same keys in their order)
         template <typename Integer>
         void sort_into(long            n,
                        const uint64_t* keys,
                        const Integer*  values,
                        uint64_t*       sorted_keys,
                        Integer*        sorted_values) {
+
 #ifdef CUDA
+            // GPU: CUB radix sort
             const timers::Scope timer("GPU", timers::Type::gpu);
             size_t              temporary_bytes = 0;
             stop_on_cuda_error(
@@ -100,6 +120,7 @@ namespace device {
             wait_for_gpu("sort_by_key");
             free_temporary(temporary, (long)temporary_bytes);
 #else
+            // CPU: stable sort of an order array
             const long order_bytes = n * (long)sizeof(long);
             long*      order       = static_cast<long*>(allocate_temporary(order_bytes));
             std::iota(order, order + n, 0L);

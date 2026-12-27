@@ -1,6 +1,6 @@
 #pragma once
 
-// how a Cell is built: the start box, the cuts, the security radius (included by voronoi_cell.h)
+//  Voronoi cell module: implementation of cell building (start box, cuts, exact tests)
 
 #include "exact_tests.h"
 
@@ -8,19 +8,13 @@
 
 namespace voronoi_cell {
 
-    // the walls of the start box, a hair past the margin of half a box: at -WALL_LOW and WALL_HIGH on every axis
-    constexpr double WALL_LOW  = 0.5 + 1e-14;
-    constexpr double WALL_HIGH = 1.5 + 1e-14;
+    constexpr double WALL_LOW              = 0.5 + 1e-14;   // walls of start box at -WALL_LOW and WALL_HIGH
+    constexpr double WALL_HIGH             = 1.5 + 1e-14;   // (half a box of margin, plus a hair)
+    constexpr double UNCERTAIN_DETERMINANT = 1e-13;         // rounding bound of a determinant (per row scales)
+    constexpr double SECURITY_MARGIN       = 1.0 + 1e-6;    // for ties at security radius and rounded corners
+    constexpr double WELL_POSED            = 1e-8;          // exact cell: corner from points below this
 
-    // rounding bound of a determinant, times the product of its row scales; about 20 roundings, with a wide margin
-    constexpr double UNCERTAIN_DETERMINANT = 1e-13;
-
-    // a point exactly at the security radius can still cut in a tie, and corners are rounded
-    constexpr double SECURITY_MARGIN = 1.0 + 1e-6;
-
-    // determinant squared / product of squared normals; below this an exact cell computes the corner from the points
-    constexpr double WELL_POSED = 1e-8;
-
+    // helpers (defined at end of file)
     HD inline double det2x2(double a11, double a12, double a21, double a22);
     HD inline double det3x3(double a11,
                             double a12,
@@ -52,10 +46,14 @@ namespace voronoi_cell {
                                     double  a43,
                                     double* minor);
 
-    // plane 2 d is the low wall of axis d, 2 d + 1 the high one; every corner lists its walls in the same turning order
+    /* ---- start box ---- */
+
+    // start as the box plus a margin of half a box on every side
     template <int MAX_PLANES, int MAX_CORNERS, bool EXACT>
     HD Cell<MAX_PLANES, MAX_CORNERS, EXACT>::Cell(int seed, const Vec* positions)
         : positions(positions), seed_position(positions[seed]) {
+
+        // walls (plane 2 d is the low wall of axis d, 2 d + 1 the high one)
         static_assert(MAX_PLANES > 2 * config::dim, "room for the walls and at least one cut");
 
         for (int p = 0; p < 2 * config::dim; p++) {
@@ -66,6 +64,7 @@ namespace voronoi_cell {
         n_cut_away    = 0;
         first_in_ring = END_OF_RING;
 
+        // corners of the box (each lists its walls in the same turning order)
         if constexpr (config::dim == 2) {
             constexpr int box_corners[4][2] = {{2, 0}, {1, 2}, {3, 1}, {0, 3}};
             for (int c = 0; c < 4; c++) {
@@ -86,40 +85,54 @@ namespace voronoi_cell {
         }
     }
 
-    // the corners on the far side go, and new ones appear where the new plane meets the ring of planes around them
+    /* ---- cuts ---- */
+
+    // cut cell by the plane halfway between seed and point (seed side stays)
     template <int MAX_PLANES, int MAX_CORNERS, bool EXACT>
     HD void Cell<MAX_PLANES, MAX_CORNERS, EXACT>::cut_by(int point) {
+
+        // farthest corner changes with the cut
         const bool farthest_was_known = farthest_corner_known;
         farthest_corner_known         = false;
 
+        // add plane of point
         const int new_plane = add_plane(point);
         if (current_status != Status::ok) return;
 
+        // park corners on the far side
         const Plane equation = equation_of_plane(new_plane);
         park_cut_away_corners(new_plane, equation);
         if (current_status != Status::ok) return;
+
+        // no corner cut away: drop plane again, farthest corner stays
         if (n_cut_away == 0) {
             n_planes--;
             farthest_corner_known = farthest_was_known;
             return;
         }
 
+        // link ring of planes around the cut away corners, add new corners along it
         planes[new_plane] = equation;
         link_ring_around_cut_away_corners();
         if (current_status != Status::ok || first_in_ring == END_OF_RING) return;
         add_corners_along_ring(new_plane);
     }
 
+    // check if point is beyond security radius (then it and all farther points cannot cut)
     template <int MAX_PLANES, int MAX_CORNERS, bool EXACT>
     HD bool Cell<MAX_PLANES, MAX_CORNERS, EXACT>::is_finished_before(int point) const {
+
+        // beyond twice the distance of the farthest corner (with margin)?
         if (!farthest_corner_known) find_farthest_corner();
         const double squared_distance = norm2(positions[point] - seed_position);
         return squared_distance > 4.0 * SECURITY_MARGIN * farthest_squared_distance;
     }
 
+    // add plane of point (returns its index, -1 if no room)
     template <int MAX_PLANES, int MAX_CORNERS, bool EXACT>
     HD int Cell<MAX_PLANES, MAX_CORNERS, EXACT>::add_plane(int point) {
-        if (n_planes >= MAX_PLANES) {
+
+        if (n_planes >= MAX_PLANES) { // no room: stop build
             current_status = Status::too_many_planes;
             return -1;
         }
@@ -127,32 +140,38 @@ namespace voronoi_cell {
         return n_planes++;
     }
 
+    // move corners the new plane cuts away behind the others
     template <int MAX_PLANES, int MAX_CORNERS, bool EXACT>
     HD void Cell<MAX_PLANES, MAX_CORNERS, EXACT>::park_cut_away_corners(int new_plane, const Plane& equation) {
+
         n_cut_away = 0;
         int i      = 0;
         while (i < n_corners) {
-            if (is_cut_away(corners[i], new_plane, equation)) {
+            if (is_cut_away(corners[i], new_plane, equation)) { // cut away: swap with last corner
                 n_corners--;
                 const Corner parked           = corners[i];
                 corners[i]                    = corners[n_corners];
                 corners[n_corners]            = parked;
                 squared_distance_from_seed[i] = squared_distance_from_seed[n_corners];
                 n_cut_away++;
-            } else {
+            } else { // stays
                 i++;
             }
         }
     }
 
-    // the ring of planes around the hole the cut away corners leave; in 3D it grows by one corner at a time
+    // link ring of planes around the hole the cut away corners leave
     template <int MAX_PLANES, int MAX_CORNERS, bool EXACT>
     HD void Cell<MAX_PLANES, MAX_CORNERS, EXACT>::link_ring_around_cut_away_corners() {
+
+        // empty ring
         for (int p = 0; p < n_planes; p++)
             next_in_ring[p] = END_OF_RING;
         first_in_ring = END_OF_RING;
 
-        if constexpr (config::dim == 2) {
+        if constexpr (config::dim == 2) { // 2D: ring is the two lines at the ends of the hole
+
+            // count cut away corners on each line
             int touched[MAX_PLANES];
             for (int p = 0; p < n_planes; p++)
                 touched[p] = 0;
@@ -160,7 +179,8 @@ namespace voronoi_cell {
                 touched[corners[n_corners + r].plane[0]]++;
                 touched[corners[n_corners + r].plane[1]]++;
             }
-            // the ends of the hole: the two lines that touch one cut away corner
+
+            // ends of the hole: lines that touch one cut away corner
             PlaneIndex ends[2];
             int        n_ends = 0;
             for (int p = 0; p < n_planes; p++) {
@@ -168,23 +188,30 @@ namespace voronoi_cell {
                 if (n_ends < 2) ends[n_ends] = (PlaneIndex)p;
                 n_ends++;
             }
+
+            // stop build if not exactly two ends
             if (n_ends != 2) {
                 current_status = Status::broken_ring;
                 return;
             }
+
+            // link the two ends
             first_in_ring         = ends[0];
             next_in_ring[ends[0]] = ends[1];
             next_in_ring[ends[1]] = ends[0];
-        } else {
+        } else { // 3D: ring grows by one cut away corner at a time
             constexpr int MAX_TRIES = (MAX_CORNERS > 255) ? 100 * MAX_CORNERS : 10000;
             int           n_tries   = 0;
             int           t         = n_corners;
             while (n_cut_away > 0) {
+
+                // stop build after too many tries
                 if (n_tries++ > MAX_TRIES) {
                     current_status = Status::broken_ring;
                     return;
                 }
 
+                // for each edge of the corner: is its plane in the ring, does the ring have the edge reversed?
                 const Corner corner = corners[t];
                 bool         in_ring[3];
                 bool         next_is_reverse[3];
@@ -193,7 +220,7 @@ namespace voronoi_cell {
                     next_is_reverse[e] = (next_in_ring[corner.plane[(e + 1) % 3]] == corner.plane[e]);
                 }
 
-                // a corner that would split the ring waits; the first corner starts the ring
+                // corner that would split the ring waits, first corner starts the ring
                 bool keeps_ring_simple = true;
                 for (int e = 0; e < 3; e++) {
                     if (!next_is_reverse[e] && !next_is_reverse[(e + 1) % 3] && in_ring[(e + 1) % 3]) {
@@ -209,13 +236,15 @@ namespace voronoi_cell {
                         keeps_ring_simple = false;
                     }
                 }
+
+                // corner waits: go to next one
                 if (!keeps_ring_simple) {
                     t++;
                     if (t == n_corners + n_cut_away) t = n_corners;
                     continue;
                 }
 
-                // its edges into the ring; the planes now inside the hole drop out
+                // add its edges to the ring, planes now inside the hole drop out
                 for (int e = 0; e < 3; e++) {
                     if (!next_is_reverse[e]) next_in_ring[corner.plane[e]] = corner.plane[(e + 1) % 3];
                 }
@@ -226,6 +255,7 @@ namespace voronoi_cell {
                     next_in_ring[inside] = END_OF_RING;
                 }
 
+                // corner done: move it to the end, start again at the first
                 corners[t]                          = corners[n_corners + n_cut_away - 1];
                 corners[n_corners + n_cut_away - 1] = corner;
                 t                                   = n_corners;
@@ -234,62 +264,74 @@ namespace voronoi_cell {
         }
     }
 
+    // add a corner where the new plane meets each edge of the ring
     template <int MAX_PLANES, int MAX_CORNERS, bool EXACT>
     HD void Cell<MAX_PLANES, MAX_CORNERS, EXACT>::add_corners_along_ring(int new_plane) {
-        PlaneIndex here = first_in_ring;
+
+        PlaneIndex plane = first_in_ring;
         do {
-            const PlaneIndex next = next_in_ring[here];
-            if (next == END_OF_RING) {
+            const PlaneIndex next = next_in_ring[plane];
+            if (next == END_OF_RING) { // broken ring: stop build
                 current_status = Status::broken_ring;
                 return;
             }
-            add_corner((PlaneIndex)new_plane, here, next);
+            add_corner((PlaneIndex)new_plane, plane, next);
             if (current_status != Status::ok) return;
-            here = next;
-        } while (here != first_in_ring);
+            plane = next;
+        } while (plane != first_in_ring);
     }
 
-    // in 2D the two lines go in the order that turns the same way as the other corners
+    // add corner of planes a, b, c
     template <int MAX_PLANES, int MAX_CORNERS, bool EXACT>
     HD void Cell<MAX_PLANES, MAX_CORNERS, EXACT>::add_corner(PlaneIndex a, PlaneIndex b, PlaneIndex c) {
+
+        // stop build if no room
         if (n_corners + 1 >= MAX_CORNERS) {
             current_status = Status::too_many_corners;
             return;
         }
+
+        // planes of the corner
         Corner& corner = corners[n_corners];
-        if constexpr (config::dim == 2) {
+        if constexpr (config::dim == 2) { // 2D: two lines in the order that turns as the other corners
             (void)c;
             const Plane& pa   = planes[a];
             const Plane& pb   = planes[b];
             double       turn = det2x2(pa.normal[0], pa.normal[1], pb.normal[0], pb.normal[1]);
+            // exact cell: exact test
             if constexpr (EXACT && !config::compiling_for_gpu) turn = exactly_turns_left(a, b) ? 1.0 : -1.0;
             corner.plane[0] = (turn > 0.0) ? b : a;
             corner.plane[1] = (turn > 0.0) ? a : b;
-        } else {
+        } else { // 3D: in ring order
             corner.plane[0] = a;
             corner.plane[1] = b;
             corner.plane[2] = c;
         }
+
+        // distance from seed, count corner
         fill_corner(n_corners);
         n_corners++;
     }
 
-    // the squared distance from the seed, which find_farthest_corner and corner_spheres compare
+    // calc squared distance of corner from seed
     template <int MAX_PLANES, int MAX_CORNERS, bool EXACT>
     HD void Cell<MAX_PLANES, MAX_CORNERS, EXACT>::fill_corner(int c) {
+
         const UndividedPosition position = position_of(corners[c]);
         squared_distance_from_seed[c]    = norm2(position.numerator - seed_position * position.denominator) /
                                         (position.denominator * position.denominator);
     }
 
-    // on the far side when the determinant with the new plane is positive; an exact cell asks the exact tests instead
+    // check if new plane cuts corner away (determinant with the new plane > 0)
     template <int MAX_PLANES, int MAX_CORNERS, bool EXACT>
     HD bool Cell<MAX_PLANES, MAX_CORNERS, EXACT>::is_cut_away(const Corner& corner,
                                                               int           new_plane,
                                                               const Plane&  equation) {
+
+        // exact cell: exact test
         if constexpr (EXACT && !config::compiling_for_gpu) return exactly_cut_away(corner, new_plane);
 
-        // the minors of the determinant of the planes of the corner with the new one, and the bound without its scale
+        // minors of the determinant of the corner planes with the new one, rounding bound without its scale
         double       m[config::dim + 1];
         double       bound_scale;
         const Plane& a = planes[corner.plane[0]];
@@ -315,6 +357,7 @@ namespace voronoi_cell {
             bound_scale = UNCERTAIN_DETERMINANT * a.scale * b.scale * c.scale;
         }
 
+        // determinant with the new plane
         double determinant;
         if constexpr (config::dim == 2) {
             determinant = m[2] * equation.normal[0] - m[1] * equation.normal[1] + m[0] * equation.offset;
@@ -322,15 +365,19 @@ namespace voronoi_cell {
             determinant = m[3] * equation.normal[0] - m[2] * equation.normal[1] + m[1] * equation.normal[2] -
                           m[0] * equation.offset;
         }
+
+        // too close to call: needs exact tests
         const double bound = bound_scale * equation.scale;
         if (!(fabs(determinant) > bound)) current_status = Status::needs_exact_tests;
         return determinant > 0.0;
     }
 
-    // a wall, or the plane halfway between the seed and its point, normal towards the seed; scale bounds its numbers
+    // get plane equation (wall, or plane halfway between seed and point with normal to the seed)
     template <int MAX_PLANES, int MAX_CORNERS, bool EXACT>
     HD typename Cell<MAX_PLANES, MAX_CORNERS, EXACT>::Plane Cell<MAX_PLANES, MAX_CORNERS, EXACT>::equation_of_plane(
         int p) const {
+
+        // wall
         Plane result{};
         if (p < 2 * config::dim) {
             const bool low       = (p % 2 == 0);
@@ -340,11 +387,14 @@ namespace voronoi_cell {
             return result;
         }
 
+        // plane halfway between seed and point
         const Vec point        = positions[point_of_plane[p]];
         const Vec normal       = seed_position - point;
         const Vec twice_middle = seed_position + point;
         result.normal          = normal;
         result.offset          = -dot(twice_middle, normal) * 0.5;
+
+        // scale bounds the size of its numbers
         double size_of_normal = 0.0, size_of_offset = 0.0;
         for (int d = 0; d < config::dim; d++) {
             size_of_normal += fabs(normal[d]);
@@ -354,10 +404,12 @@ namespace voronoi_cell {
         return result;
     }
 
-    // the plane equations by Cramer's rule; with nearly parallel planes an exact cell uses the points instead
+    // calc corner position from its planes (Cramer's rule)
     template <int MAX_PLANES, int MAX_CORNERS, bool EXACT>
     HD typename Cell<MAX_PLANES, MAX_CORNERS, EXACT>::UndividedPosition Cell<MAX_PLANES, MAX_CORNERS, EXACT>::
         position_of(const Corner& corner) const {
+
+        // Cramer's rule
         UndividedPosition result{};
         const Plane&      a = planes[corner.plane[0]];
         const Plane&      b = planes[corner.plane[1]];
@@ -407,6 +459,8 @@ namespace voronoi_cell {
                                         c.normal[2]);
             normals_squared     = norm2(a.normal) * norm2(b.normal) * norm2(c.normal);
         }
+
+        // nearly parallel planes (det^2 below WELL_POSED normals^2): exact cell calcs corner from the points
         if constexpr (EXACT && !config::compiling_for_gpu) {
             if (!(result.denominator * result.denominator > WELL_POSED * normals_squared))
                 return exact_position_of(corner);
@@ -415,8 +469,10 @@ namespace voronoi_cell {
         return result;
     }
 
+    // find squared distance of the farthest corner
     template <int MAX_PLANES, int MAX_CORNERS, bool EXACT>
     HD void Cell<MAX_PLANES, MAX_CORNERS, EXACT>::find_farthest_corner() const {
+
         double farthest = 0.0;
         for (int i = 0; i < n_corners; i++) {
             if (squared_distance_from_seed[i] > farthest) farthest = squared_distance_from_seed[i];
@@ -425,19 +481,20 @@ namespace voronoi_cell {
         farthest_corner_known     = true;
     }
 
-    // ==========================================================
-    // the exact tests, CPU only
-    // ==========================================================
+    /* ---- exact tests (CPU only) ---- */
 
-    // a corner is the centre of the sphere through the seed and its points; a new point inside it cuts the corner away
+    // check exactly if new plane cuts corner away (new point inside sphere through seed and corner points)
     template <int MAX_PLANES, int MAX_CORNERS, bool EXACT>
     bool Cell<MAX_PLANES, MAX_CORNERS, EXACT>::exactly_cut_away(const Corner& corner, int new_plane) {
+
+        // seed, points of the corner planes, point of the new plane
         double points[config::dim + 2][config::dim];
         point_for_exact_tests(-1, points[0]);
         for (int d = 0; d < config::dim; d++)
             point_for_exact_tests(corner.plane[d], points[d + 1]);
         point_for_exact_tests(new_plane, points[config::dim + 1]);
 
+        // cut away if new point is inside sphere through the others (-1: two points at one place)
         const double* through[config::dim + 1];
         for (int i = 0; i <= config::dim; i++)
             through[i] = points[i];
@@ -446,14 +503,18 @@ namespace voronoi_cell {
         return side == 1;
     }
 
+    // calc corner exactly (centre of sphere through seed and the points of its planes)
     template <int MAX_PLANES, int MAX_CORNERS, bool EXACT>
     typename Cell<MAX_PLANES, MAX_CORNERS, EXACT>::UndividedPosition Cell<MAX_PLANES, MAX_CORNERS, EXACT>::
         exact_position_of(const Corner& corner) const {
+
+        // seed and points of the corner planes
         double points[config::dim + 1][config::dim];
         point_for_exact_tests(-1, points[0]);
         for (int d = 0; d < config::dim; d++)
             point_for_exact_tests(corner.plane[d], points[d + 1]);
 
+        // centre of sphere through them
         const double* through[config::dim + 1];
         for (int i = 0; i <= config::dim; i++)
             through[i] = points[i];
@@ -467,9 +528,10 @@ namespace voronoi_cell {
         return result;
     }
 
-    // in 2D: whether the points of lines a and b and the seed turn counterclockwise
+    // check exactly if points of lines a, b and seed turn counterclockwise (2D)
     template <int MAX_PLANES, int MAX_CORNERS, bool EXACT>
     bool Cell<MAX_PLANES, MAX_CORNERS, EXACT>::exactly_turns_left(int a, int b) const {
+
         double points[3][config::dim];
         point_for_exact_tests(a, points[0]);
         point_for_exact_tests(b, points[1]);
@@ -478,25 +540,29 @@ namespace voronoi_cell {
         return exact_tests::orientation(through) > 0;
     }
 
-    // the point whose plane with the seed is p: its own point, or the seed mirrored in a wall; -1 is the seed
+    // get point whose plane with the seed is p (-1: seed, wall: seed mirrored in it)
     template <int MAX_PLANES, int MAX_CORNERS, bool EXACT>
     void Cell<MAX_PLANES, MAX_CORNERS, EXACT>::point_for_exact_tests(int p, double* out) const {
+
+        // point of plane (or seed)
         const Vec point = (p >= 2 * config::dim) ? positions[point_of_plane[p]] : seed_position;
         for (int d = 0; d < config::dim; d++)
             out[d] = point[d];
+
+        // return unless wall, else mirror seed in it
         if (p < 0 || p >= 2 * config::dim) return;
         const int axis = p / 2;
         out[axis]      = (p % 2 == 0) ? -2.0 * WALL_LOW - out[axis] : 2.0 * WALL_HIGH - out[axis];
     }
 
-    // ==========================================================
-    // determinants, each in one fixed order of operations
-    // ==========================================================
+    /* ---- helpers for determinants (each in one fixed order of operations) ---- */
 
+    // calc 2x2 determinant
     HD inline double det2x2(double a11, double a12, double a21, double a22) {
         return a11 * a22 - a12 * a21;
     }
 
+    // calc 3x3 determinant
     HD inline double det3x3(double a11,
                             double a12,
                             double a13,
@@ -509,7 +575,7 @@ namespace voronoi_cell {
         return a11 * det2x2(a22, a23, a32, a33) - a21 * det2x2(a12, a13, a32, a33) + a31 * det2x2(a12, a13, a22, a23);
     }
 
-    // the determinant is minor[2] a13 - minor[1] a23 + minor[0] a33
+    // calc minors of a 3x3 determinant
     HD inline void minors_of_det3x3(double  a11,
                                     double  a12,
                                     double  a21,
@@ -517,12 +583,14 @@ namespace voronoi_cell {
                                     double  a31,
                                     double  a32,
                                     double* minor) {
+
+        // determinant = minor[2] a13 - minor[1] a23 + minor[0] a33
         minor[0] = det2x2(a11, a12, a21, a22);
         minor[1] = det2x2(a11, a12, a31, a32);
         minor[2] = det2x2(a21, a22, a31, a32);
     }
 
-    // the determinant is minor[3] a14 - minor[2] a24 + minor[1] a34 - minor[0] a44
+    // calc minors of a 4x4 determinant
     HD inline void minors_of_det4x4(double  a11,
                                     double  a12,
                                     double  a13,
@@ -536,6 +604,8 @@ namespace voronoi_cell {
                                     double  a42,
                                     double  a43,
                                     double* minor) {
+
+        // determinant = minor[3] a14 - minor[2] a24 + minor[1] a34 - minor[0] a44
         const double m12 = a21 * a12 - a11 * a22;
         const double m13 = a31 * a12 - a11 * a32;
         const double m14 = a41 * a12 - a11 * a42;

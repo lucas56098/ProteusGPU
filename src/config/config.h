@@ -1,9 +1,13 @@
 #pragma once
 
-// The compile-time options of the config file, [build] and [options], as constexpr flags. config_options.py turns
-// each option into a macro of its name in capitals, in config_options.h, which the Makefile includes ahead of every
-// file: true defines it, a number defines it to that number.
+//  Config module:
+//      - compile-time options of the config file ([build], [options]) as constexpr flags
+//      - config_options.py turns each option into a macro (true: defined, number: defined to it)
+//      - stops the build if options do not fit together
 
+/* ---- checks ---- */
+
+// stop build if options do not fit together
 #if !defined(DIM) || (DIM != 2 && DIM != 3)
 #error "CONFIG: [options] dim must be 2 or 3"
 #endif
@@ -36,7 +40,9 @@
 #error "CONFIG: gravity_static_nfw, _hernquist and _smbh need astro_physics, for the units of their parameters"
 #endif
 
-// HD marks a function that can be called on the CPU and GPU
+/* ---- HD ---- */
+
+// mark a function that can be called on CPU and GPU
 #ifdef __CUDACC__
 #define HD __host__ __device__
 #else
@@ -44,6 +50,8 @@
 #endif
 
 namespace config {
+
+    /* ---- dimension and hardware ---- */
 
     constexpr int dim = DIM;
 
@@ -53,7 +61,8 @@ namespace config {
     constexpr bool use_gpu = false;
 #endif
 
-#ifdef __CUDA_ARCH__ // tells HD functions if compiled on GPU
+    // tells HD functions if compiled for the GPU
+#ifdef __CUDA_ARCH__
     constexpr bool compiling_for_gpu = true;
 #else
     constexpr bool compiling_for_gpu = false;
@@ -71,6 +80,8 @@ namespace config {
     constexpr bool use_openmp = false;
 #endif
 
+    /* ---- hydro ---- */
+
 #ifdef MOVING_MESH
     constexpr bool moving_mesh = true;
 #else
@@ -82,6 +93,8 @@ namespace config {
 #else
     constexpr bool individual_timesteps = false;
 #endif
+
+    /* ---- output and tests ---- */
 
 #ifdef OUTPUT_DEBUG
     constexpr bool output_debug = true;
@@ -95,7 +108,8 @@ namespace config {
     constexpr bool acoustic_test = false;
 #endif
 
-// static external gravity (gravity_static) and its fields
+    /* ---- static gravity ---- */
+
 #ifdef GRAVITY_STATIC
     constexpr bool gravity_static = true;
 #else
@@ -121,7 +135,11 @@ namespace config {
 #else
     constexpr bool gravity_static_smbh = false;
 #endif
+
+    // any radial field
     constexpr bool gravity_static_radial = gravity_static_nfw || gravity_static_hernquist || gravity_static_smbh;
+
+    /* ---- profiling ---- */
 
 #ifdef ENABLE_PROFILING
     constexpr bool profiling = true;
@@ -133,13 +151,16 @@ namespace config {
 #else
     constexpr bool cuda_profiling = false;
 #endif
+
+    // run a single step (for timing)
 #ifdef SINGLE_STEP
     constexpr bool single_step = true;
 #else
     constexpr bool single_step = false;
 #endif
 
-// astrophysical sources: cooling, feedback, limiters
+    /* ---- astro physics ---- */
+
 #ifdef ASTRO_PHYSICS
     constexpr bool astro_physics = true;
 #else
@@ -170,12 +191,16 @@ namespace config {
 #else
     constexpr bool limiters = false;
 #endif
+
+    // any AGN feedback
     constexpr bool agn = agn_thermal || agn_kinetic;
 
-    // source terms around the hydro, which share the source clocks of the cells
+    // any source terms around the hydro (they share the source clocks of the cells)
     constexpr bool has_sources = astro_physics || gravity_static;
 
-// moving mesh regularization (keeping the cells "round")
+    /* ---- mesh regularization ---- */
+
+    // speeds of the regularizations, as fraction of the sound speed (0: off)
 #ifdef REGULARIZE_MESH_DISTANCE
     constexpr double regularization_speed_by_distance = REGULARIZE_MESH_DISTANCE;
 #else
@@ -192,17 +217,23 @@ namespace config {
     constexpr double regularization_speed_by_volume = 0.0;
 #endif
 
-// mesh building
+    /* ---- mesh building ---- */
+
+    // max points per tree leaf
 #ifdef TREE_LEAF_POINTS
     constexpr int tree_leaf_points = TREE_LEAF_POINTS;
 #else
     constexpr int tree_leaf_points = 8;
 #endif
+
+    // min cells to build on the GPU (fewer are built on the CPU)
 #ifdef MESH_MIN_CELLS_ON_GPU
     constexpr int mesh_min_cells_on_gpu = MESH_MIN_CELLS_ON_GPU;
 #else
     constexpr int mesh_min_cells_on_gpu = 1000;
 #endif
+
+    /* ---- gas ---- */
 
 #ifdef ADIABATIC_INDEX
     constexpr double adiabatic_index = ADIABATIC_INDEX;
@@ -210,13 +241,17 @@ namespace config {
     constexpr double adiabatic_index = 5.0 / 3.0; // monoatomic gas
 #endif
 
+    // calc 1 / (gamma - 1) (snapped to the nearest half if very close)
     constexpr double inverse_of_gamma_minus_one(double gamma) {
+
         const double computed = 1.0 / (gamma - 1.0);
         const double nearest  = (double)(long long)(2.0 * computed + 0.5) / 2.0;
         const double off      = (computed > nearest) ? computed - nearest : nearest - computed;
         return (off < 1e-12 * nearest) ? nearest : computed;
     }
     constexpr double gamma_minus_one_inv = inverse_of_gamma_minus_one(adiabatic_index);
+
+    // check exact values for monoatomic and diatomic gas
     static_assert(adiabatic_index != 5.0 / 3.0 || gamma_minus_one_inv == 1.5, "CONFIG: monoatomic gas needs 1.5");
     static_assert(adiabatic_index != 7.0 / 5.0 || gamma_minus_one_inv == 2.5, "CONFIG: diatomic gas needs 2.5");
 

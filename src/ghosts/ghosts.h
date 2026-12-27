@@ -1,6 +1,10 @@
 #pragma once
 
-// Copies of the cells that the balls of this rank reach: cells of other ranks, and periodic copies of any cell.
+//  Ghosts module:
+//      - gets ghost seeds: copies of cells inside the balls of the mesh (from other ranks or periodic)
+//      - gives ghost cells (places for values) to the ghost seeds the mesh uses
+//      - copies fields of cells into their ghost cells
+//      - moves ghost seeds with their cells
 
 #include "device/device.h"
 #include "domain/domain.h"
@@ -12,33 +16,37 @@
 
 namespace ghosts {
 
-    // plain pointers to the ghosts, for kernels; ghost seed g is point n_cells + g of the search tree
+    /* ---- pointers for kernels ---- */
+
+    // stores pointers to ghost seeds and ghost cells
     struct GhostPointers {
-        int        n_ghost_seeds;
-        const Vec* position; // seen from this rank; outside [0, 1) for a periodic copy
-        const int* owner;
+        int        n_ghost_seeds; // ghost seed g is tree point n_cells + g
+        const Vec* position;      // seen from this rank (outside [0, 1) for periodic copy)
+        const int* owner;         // rank of its cell
         const int* cell_on_owner;
-        const int* shift; // periodic shift from its cell to the ghost seed
-        int        n_ghost_cells; // their values sit at n_cells + ghost_cell in the arrays with ghost cells
-        const int* ghost_cell; // of ghost seed g; -1 if it has none
-        const int* ghost_seed; // of a ghost cell
+        const int* shift;         // periodic shift from cell to ghost seed
+        int        n_ghost_cells; // values of ghost cell at n_cells + ghost_cell in field arrays
+        const int* ghost_cell;    // of each ghost seed (-1 if none)
+        const int* ghost_seed;    // of each ghost cell
     };
 
-    // a ball one rank asks another one (or itself) for, in the frame of the owner, and the shift its answers get
+    /* ---- items sent in a build ---- */
+
+    // stores ball one rank asks another for (center in frame of the owner)
     struct Query {
         Vec    center;
         double radius;
-        int    shift;
+        int    shift; // periodic shift the answers get
     };
 
-    // a cell inside a query, as its owner sends it back: moved by the shift into the frame of the asker
+    // stores cell inside a query, as its owner sends it back
     struct Answer {
-        Vec position;
-        int cell;
+        Vec position; // moved by the shift into frame of asker
+        int cell;     // cell on owner
         int shift;
     };
 
-    // items for every rank, or from every rank: the block of rank r holds count[r] items from items[first[r]] on
+    // stores items to or from each rank (block of rank r: count[r] items from first[r] on)
     template <typename Item> struct ItemsByRank {
         int                 total = 0;
         device::Array<Item> items{"ghosts: items to or from the ranks", 0};
@@ -46,123 +54,133 @@ namespace ghosts {
         device::Array<int>  first{"ghosts: first item per rank", 0};
     };
 
-    // the cells inside the queries that came: a hit is the key (asker, cell, shift) and the tree index of the cell
+    // stores cells found in the queries that came (key: asker, cell, shift)
     struct Hits {
+        // all hits
         int                     n = 0;
         device::Array<uint64_t> key{"ghosts: keys of the hits", 0};
         device::Array<int>      tree_index{"ghosts: tree indices of the hits", 0};
         device::Array<int>      count_of_query{"ghosts: hits per query", 0};
         device::Array<int>      first_of_query{"ghosts: first hit per query", 0};
 
-        // the hits not sent before, in key order
+        // new hits (not sent before in this build, in key order)
         int                     n_new = 0;
         device::Array<int>      new_hit{"ghosts: new hits", 0};
         device::Array<uint64_t> new_key{"ghosts: keys of the new hits", 0};
         device::Array<int>      new_tree_index{"ghosts: tree indices of the new hits", 0};
     };
 
-    // a new ghost cell, as its owner learns of it: its cell there, and the rank that holds the ghost cell
+    // stores new ghost cell, as its owner learns of it
     struct NewGhostCell {
-        int cell;
-        int asker;
+        int cell;  // cell on owner
+        int asker; // rank that holds the ghost cell
     };
 
-    // the ghosts, and what this rank sent
+    /* ---- ghosts ---- */
+
+    // stores ghost seeds, ghost cells and what this rank sent
     class Ghosts {
       public:
-        // forgets the ghost seeds, the ghost cells and what was sent
+        /* ---- build ---- */
+
+        // forget ghost seeds, ghost cells and sent cells
         void start_new_build();
 
-        // the cells in the balls not here yet become ghost seeds; drift_margin widens a ball by how far a seed may have
-        // left the part of its rank; tree has the n_cells cells as input indices 0 to n_cells - 1; returns how many
-        // balls all ranks asked for; collective
+        // add cells in the balls as ghost seeds (returns balls asked for by all ranks)
         long long add_cells_in_balls(const Vec*            center,
                                      const double*         radius,
                                      int                   n_balls,
-                                     double                drift_margin,
+                                     double                drift_margin, // widens balls (seeds may have left rank)
                                      const domain::Domain& domain,
-                                     const ngbtree::Tree&  tree,
+                                     const ngbtree::Tree&  tree,         // tree of the cells (input index < n_cells)
                                      int                   n_cells);
 
-        // every used ghost seed without a ghost cell gets one, behind those so far; collective
+        // give ghost cell to each used ghost seed without one (behind the old ghost cells)
         void give_ghost_cells_to(const bool* used, int n_cells);
 
-        // every field to field[n_cells + ghost_cell] on every rank that holds the cell as a ghost cell, in one
-        // exchange; for_each_field(function) calls function(field) for every array; collective
-        template <typename FieldList> void copy_to_ghost_cells(int n_cells, FieldList for_each_field);
-
-        // the same, but only into the ghost cells of the last give_ghost_cells_to; collective
-        template <typename FieldList> void copy_to_new_ghost_cells(FieldList for_each_field);
-
-        // at the start of a sync that is not the end of a top step: which cells go to which ghost cells at this sync,
-        // those whose step ends at tick; end also holds the ghost cells, and both sides of a copy read the same value
-        void find_active_cells(const int* end, int tick);
-
-        // into the ghost cells of the active cells of find_active_cells; of every cell if all are active; collective
-        template <typename FieldList>
-        void copy_active_to_ghost_cells(bool every_cell_is_active, int n_cells, FieldList for_each_field);
-
-        // every ghost seed to the seed of its cell plus its shift; seeds[n_cells + ghost_cell] for other ranks' cells
-        void move_to(const Vec* seeds, int n_cells);
-
-        // marked_cell[c] = true for every cell c that a rank holds as a marked ghost cell; collective
-        void mark_cells_of_ghost_cells(int n_cells, const bool* marked_ghost_cell, bool* marked_cell);
-
-        GhostPointers pointers() const;
-
-        // the other ranks this rank exchanges ghosts with in this build: those that ask it and those it asks
-        int n_partner_ranks() const;
-
-        // the parts of give_ghost_cells_to; public only as nvcc wants GPU loops in public member functions
+        // parts of give_ghost_cells_to (public only because nvcc needs GPU loops in public functions)
         void number_new_ghost_cells(const bool* used);
         void order_ghost_cells_by_owner(int n_cells);
         void tell_owners_of_new_ghost_cells(int old_ghost_cells);
 
+        /* ---- copies to ghost cells ---- */
+
+        // copy fields of cells to their ghost cells (for_each_field calls a function on each cell array)
+        template <typename FieldList> void copy_to_ghost_cells(int n_cells, FieldList for_each_field);
+
+        // copy fields only to the new ghost cells of the last give_ghost_cells_to
+        template <typename FieldList> void copy_to_new_ghost_cells(FieldList for_each_field);
+
+        // find cells and ghost cells whose step ends at tick
+        void find_active_cells(const int* end, // end tick of cells and ghost cells
+                               int        tick);
+
+        // copy fields of active cells to their ghost cells
+        template <typename FieldList>
+        void copy_active_to_ghost_cells(bool every_cell_is_active, int n_cells, FieldList for_each_field);
+
+        /* ---- move and mark ---- */
+
+        // move ghost seeds to the seeds of their cells (plus periodic shift)
+        void move_to(const Vec* seeds, // seeds of cells and ghost cells
+                     int        n_cells);
+
+        // mark cells whose ghost cell is marked on any rank
+        void mark_cells_of_ghost_cells(int n_cells, const bool* marked_ghost_cell, bool* marked_cell);
+
+        /* ---- info ---- */
+
+        // get pointers for kernels
+        GhostPointers pointers() const;
+
+        // count other ranks this rank exchanges ghosts with (in this build)
+        int n_partner_ranks() const;
+
       private:
+        // ghost seeds
         int                n_ghost_seeds = 0;
         device::Array<Vec> position{"ghosts: positions", 0};
         device::Array<int> owner{"ghosts: owners", 0};
         device::Array<int> cell_on_owner{"ghosts: cells on their owners", 0};
         device::Array<int> shift{"ghosts: periodic shifts", 0};
 
-        // the sorted keys (asker, cell, shift) of the cells sent in this build, so that none goes twice
+        // sorted keys of the cells sent in this build (so none is sent twice)
         int                     n_sent = 0;
         device::Array<uint64_t> sent{"ghosts: sent keys", 0};
         device::Array<uint64_t> merged_sent{"ghosts: sent keys", 0};
 
-        // ghost_cell is filled up to n_seeds_with_ghost_cell; a ghost cell keeps its number until the next build
-        int                n_ghost_cells           = 0;
-        int                n_seeds_with_ghost_cell = 0;
+        // ghost cells (their numbers stay until the next build)
+        int                n_ghost_cells   = 0;
+        int                n_seeds_checked = 0; // ghost seeds with ghost_cell set (-1 or a ghost cell)
         device::Array<int> ghost_cell{"ghosts: ghost cell of every ghost seed", 0};
         device::Array<int> ghost_seed{"ghosts: ghost seed of every ghost cell", 0};
 
-        // the ranks that hold cells of this rank as ghost seeds, and the ranks whose cells this rank holds, in this
-        // build
+        // ranks asking this rank, and ranks this rank asks (in this build)
         std::vector<int> askers;
         std::vector<int> owners;
 
-        // n_cells + ghost_cell of the ghost cells by owner, in the order the values from the owners come
+        // ghost cells sorted by owner (order the values from the owners come in)
         device::Array<int>      ghost_cell_place_by_owner{"ghosts: places of the ghost cells by owner", 0};
         device::Array<int>      ghost_cell_by_owner{"ghosts: ghost cells by owner", 0};
         device::Array<uint64_t> owner_of_ghost_cell_by_owner{"ghosts: owners of the ghost cells, sorted", 0};
 
-        // what the copies send: the ghost cells by owner, and the cells by asking rank in the order of its ghost cells
+        // blocks of the copies, and cells sent sorted by asker
         mpi::Blocks             ghost_cells_from_owners;
         mpi::Blocks             cells_to_askers;
         int                     n_cells_sent = 0;
         device::Array<int>      cell_sent{"ghosts: cells sent, by asking rank", 0};
         device::Array<uint64_t> asker_of_cell_sent{"ghosts: asking ranks of the cells sent, sorted", 0};
 
-        // the last give_ghost_cells_to: its new ghost cells by owner, and the new ones of other ranks by asking rank
+        // last give_ghost_cells_to: new ghost cells of this rank, and new ones of other ranks
         mpi::Blocks                 new_from_owners;
         mpi::Blocks                 new_to_askers;
         device::Array<int>          new_by_owner{"ghosts: new ghost cells, in the order by owner", 0};
         device::Array<int>          place_of_new_ghost_cell{"ghosts: places of the new ghost cells by owner", 0};
-        device::Array<NewGhostCell> new_asked_here{"ghosts: new ghost cells to tell their owners", 0};
-        device::Array<NewGhostCell> new_asked_of_this_rank{"ghosts: new ghost cells of other ranks", 0};
+        device::Array<NewGhostCell> new_to_tell_owners{"ghosts: new ghost cells to tell their owners", 0};
+        device::Array<NewGhostCell> new_told_by_askers{"ghosts: new ghost cells of other ranks", 0};
         device::Array<int>          cell_of_new_asked{"ghosts: cells of the new ghost cells of other ranks", 0};
 
-        // the copies of the active cells at a sync
+        // copies of the active cells at a sync
         mpi::Blocks        active_to_askers;
         mpi::Blocks        active_from_owners;
         int                n_active_cells_sent  = 0;
@@ -172,7 +190,7 @@ namespace ghosts {
         device::Array<int> active_place_by_owner{"ghosts: places of the active ghost cells by owner", 0};
         device::Array<int> active_ghost_cell{"ghosts: active ghost cells", 0};
 
-        // the work of one call, kept so that the next call reuses the memory
+        // temp memory (kept so the next call reuses it)
         device::Array<char> values_sent{"ghosts: values sent to the ghost cells", 0};
         device::Array<char> values_received{"ghosts: values received for the ghost cells", 0};
         ItemsByRank<Query>  queries_out, queries_in;
@@ -183,4 +201,5 @@ namespace ghosts {
 
 } // namespace ghosts
 
+// implementation of the copy functions
 #include "ghost_cells.h"

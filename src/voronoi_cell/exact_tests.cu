@@ -1,6 +1,7 @@
-// implements the exact tests on points (exact_tests.h)
-// orientation and in-sphere are Jonathan Richard Shewchuk's adaptive predicates (predicates.c, public domain,
-// https://www.cs.cmu.edu/~quake/robust.html); every sum and product must round alone, so -ffp-contract=off
+//  Voronoi cell module: implementation of exact_tests.h
+//      - orientation and in-sphere are Jonathan Richard Shewchuk's adaptive predicates (predicates.c, public domain)
+//      - source: https://www.cs.cmu.edu/~quake/robust.html
+//      - every sum and product must round alone, so -ffp-contract=off
 
 #include "config/config.h"
 
@@ -19,6 +20,8 @@
 namespace voronoi_cell {
     namespace exact_tests {
         namespace {
+
+            /* ---- Shewchuk's predicates (ported, comments kept) ---- */
 
 #define INEXACT
 #define REAL double
@@ -1953,10 +1956,14 @@ namespace voronoi_cell {
             }
 #endif
 
+            /* ---- helpers for exact tests ---- */
+
+            // get sign of x
             int sign_of(double x) {
                 return (x > 0.0) - (x < 0.0);
             }
 
+            // calc orientation determinant (2D or 3D)
             double orient_of(const double* const* p) {
 #if DIM == 2
                 return orient2d(p[0], p[1], p[2]);
@@ -1965,6 +1972,7 @@ namespace voronoi_cell {
 #endif
             }
 
+            // calc in-sphere determinant (2D or 3D)
             double in_sphere_of(const double* const* p, const double* q) {
 #if DIM == 2
                 return incircle(p[0], p[1], p[2], q);
@@ -1973,6 +1981,7 @@ namespace voronoi_cell {
 #endif
             }
 
+            // compare points by (x, y, z)
             int lex_compare(const double* a, const double* b) {
                 for (int d = 0; d < config::dim; d++) {
                     if (a[d] != b[d]) return (a[d] < b[d]) ? -1 : 1;
@@ -1980,16 +1989,18 @@ namespace voronoi_cell {
                 return 0;
             }
 
-            // sign of the in-sphere determinant with each lifted |x|^2 raised by an infinitesimal that grows with the
-            // (x, y, z) order of the point; the last point whose others are not flat decides; 0 if two coincide
+            // get sign of a tie (each lifted |x|^2 raised by an infinitesimal growing with point order; 0: two
+            // coincide)
             int tie_sign(const double* const* p, const double* q) {
+
+                // all points
                 constexpr int n = config::dim + 2;
                 const double* pts[n];
                 for (int i = 0; i < n - 1; i++)
                     pts[i] = p[i];
                 pts[n - 1] = q;
 
-                // the points by (x, y, z), last first
+                // sort points by (x, y, z), last first (return 0 if two coincide)
                 int order[n];
                 for (int i = 0; i < n; i++) {
                     int j = i;
@@ -2003,6 +2014,7 @@ namespace voronoi_cell {
                     order[j] = i;
                 }
 
+                // last point whose others are not flat decides
                 for (int r = 0; r < n; r++) {
                     const int     i = order[r];
                     const double* others[n - 1];
@@ -2016,12 +2028,13 @@ namespace voronoi_cell {
                 return 0;
             }
 
-            // an exact sum of up to N doubles, the smallest first; the sizes add up at compile time
+            // stores exact sum of up to N doubles (smallest first, sizes add up at compile time)
             template <int N> struct Expansion {
                 double v[N];
                 int    n;
             };
 
+            // calc exact difference a - b
             Expansion<2> difference(double a, double b) {
                 INEXACT REAL bvirt;
                 REAL         avirt, bround, around;
@@ -2031,12 +2044,14 @@ namespace voronoi_cell {
                 return r;
             }
 
+            // add expansions
             template <int A, int B> Expansion<A + B> operator+(const Expansion<A>& e, const Expansion<B>& f) {
                 Expansion<A + B> h;
                 h.n = fast_expansion_sum_zeroelim(e.n, e.v, f.n, f.v, h.v);
                 return h;
             }
 
+            // negate expansion
             template <int N> Expansion<N> operator-(const Expansion<N>& e) {
                 Expansion<N> h = e;
                 for (int i = 0; i < h.n; i++)
@@ -2044,10 +2059,12 @@ namespace voronoi_cell {
                 return h;
             }
 
+            // subtract expansions
             template <int A, int B> Expansion<A + B> operator-(const Expansion<A>& e, const Expansion<B>& f) {
                 return e + (-f);
             }
 
+            // multiply expansions
             template <int A, int B> Expansion<2 * A * B> operator*(const Expansion<A>& e, const Expansion<B>& f) {
                 Expansion<2 * A * B> sum[2];
                 double               part[2 * A];
@@ -2061,27 +2078,42 @@ namespace voronoi_cell {
                 return sum[cur];
             }
 
+            // get value of expansion (rounded)
             template <int N> double value(const Expansion<N>& e) {
                 return estimate(e.n, e.v);
             }
 
         } // namespace
 
+        /* ---- exact tests ---- */
+
+        // get orientation of points (2D: +1 if counterclockwise, 3D: +1 if p0 p1 p2 clockwise seen from p3)
         int orientation(const double* const* p) {
             return sign_of(orient_of(p));
         }
 
+        // check if q is in circle (sphere) through p (1: in, 0: out, -1: p flat or q on p; ties by point order)
         int in_circumsphere(const double* const* p, const double* q) {
+
+            // p flat: -1
             const int o = orientation(p);
             if (o == 0) return -1;
+
+            // side of q (tie: by point order, so every rank decides the same)
             int side = sign_of(in_sphere_of(p, q));
             if (side == 0) side = tie_sign(p, q);
+
+            // q on a point of p: -1
             if (side == 0) return -1;
+
+            // inside if side matches orientation
             return (side == o) ? 1 : 0;
         }
 
-        // x = centre - s solves 2 (p_i - s) . x = |p_i - s|^2; only the division and the shift back to s round
+        // calc centre of circle (sphere) through p (exact up to the last rounding)
         void circumcentre(const double* const* p, double* out) {
+
+            // x = centre - s solves 2 (p_i - s) . x = |p_i - s|^2 (only the division and the shift back to s round)
             const double* s = p[0];
 #if DIM == 2
             const Expansion<2> ax = difference(p[1][0], s[0]), ay = difference(p[1][1], s[1]);

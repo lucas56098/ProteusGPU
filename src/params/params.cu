@@ -1,4 +1,4 @@
-// implements the reading of the command line and the config file (params.h)
+//  Params module: implementation of params.h
 
 #include "params/params.h"
 
@@ -17,74 +17,90 @@ namespace params {
 
     namespace toml = config::toml;
 
+    /* ---- constants and helpers ---- */
+
     namespace {
 
-        constexpr double SMALLEST_POSITIVE = std::numeric_limits<double>::min();
-        constexpr double NO_UPPER_END      = std::numeric_limits<double>::max();
-
-        // the acoustic wave: cells per wave and waves per side; their product is checked where the wave is made
-        constexpr long MOST_PER_SIDE = 1L << 20;
+        constexpr double SMALLEST_POSITIVE = std::numeric_limits<double>::min();   // range: above 0
+        constexpr double NO_UPPER_END      = std::numeric_limits<double>::max();   // range: no upper end
+        constexpr long   MOST_PER_SIDE     = 1L << 20;                             // max for acoustic test numbers
 
         class Section;
 
-        // the sections of a config file, and which of their keys were read
+        // stores the config file and which keys were read
         class ParameterFile {
           public:
+            // read and parse the config file
             explicit ParameterFile(const char* path);
 
-            // the parameters of one section; a section that is not in the file has none
+            // get a section (empty if not in the file)
             Section section(const char* name);
 
-            // stops the run if [options] asks for other options than this build has; only warns for [build]
+            // stop run if [options] differ from this build (only warn for [build])
             void stop_if_built_with_other_options() const;
+
+            // get number of keys read
             int n_read() const { return (int)read.size(); }
+
+            // stop run if a key was not read
             void stop_if_a_key_was_not_read() const;
 
           private:
             friend class Section;
             std::string           path;
             toml::Document        document;
-            std::set<std::string> read; // as "[section] key"
+            std::set<std::string> read; // keys read, as "[section] key"
         };
 
-        // the parameters of one section of the file
+        // stores a section of the config file
         class Section {
           public:
             Section(ParameterFile& file, const char* name) : file(file), name(name) {}
 
-            // value of key, a number in [smallest, largest], a "string", true or false, or config::dim numbers;
-            // meaning goes into the message when it is wrong
+            // read value of key (meaning is shown in error messages)
             double number(const char* key, double smallest, double largest, const char* meaning);
             long whole_number(const char* key, long smallest, long largest, const char* meaning);
             std::string text(const char* key, const char* meaning);
             bool flag(const char* key, const char* meaning);
             Vec vector(const char* key, const char* meaning);
 
+            // check if key is in the section
             bool has(const char* key) const;
 
           private:
             ParameterFile& file;
             std::string    name;
 
+            // get value of key (stops run if missing)
             const toml::Value& value(const char* key, const char* meaning);
+
+            // get "[section] key" for messages
             std::string where(const char* key) const { return "[" + name + "] " + key; }
+
+            // stop run with an error about key
             [[noreturn]] void stop(const char* key, const char* problem, const char* meaning);
         };
 
+        // helpers (defined at end of file)
         void read_astro_parameters(Section section, astro::Parameters& astro);
         void read_gravity_static_parameters(Section gravity_section, gravity_static::Parameters& gravity);
         std::string range_in_words(double smallest, double largest);
 
     } // namespace
 
-    // every parameter of a run: its section and key in the file, its range, what it means
+    /* ---- read parameters ---- */
+
+    // read all parameters from the config file (stops the run if anything is wrong)
     RunParameters read_parameters(int argc, char* argv[]) {
+
+        // open config file, check its options
         if (argc != 2) logging::stop_run("INPUT: start a run as %s <config file>", argv[0]);
         const char*   path = argv[1];
         ParameterFile file(path);
         file.stop_if_built_with_other_options();
         RunParameters run;
 
+        // [run] and [acoustic_test]
         Section run_section = file.section("run");
         if constexpr (config::acoustic_test) {
             Section acoustic            = file.section("acoustic_test");
@@ -109,8 +125,12 @@ namespace params {
             run.most_cells_per_rank = (long long)run_section.number(
                 "most_cells_per_rank", 1.0, NO_UPPER_END, "the most cells the rebalancing gives a rank");
         }
+
+        // [hydro]
         run.cfl_fraction =
             file.section("hydro").number("CFL_frac", SMALLEST_POSITIVE, 1.0, "the share of its CFL step a cell takes");
+
+        // [mesh]
         if constexpr (config::regularization_speed_by_volume > 0.0) {
             Section mesh = file.section("mesh");
             if (mesh.has("vol_ref_cell_size")) {
@@ -118,21 +138,30 @@ namespace params {
                     "vol_ref_cell_size", SMALLEST_POSITIVE, NO_UPPER_END, "the cell size of the volume regularization");
             }
         }
+
+        // [gravity_static] and [astro]
         if constexpr (config::gravity_static) {
             read_gravity_static_parameters(file.section("gravity_static"), run.gravity_static);
         }
         if constexpr (config::astro_physics) read_astro_parameters(file.section("astro"), run.astro);
 
+        // stop if a key was not read
         file.stop_if_a_key_was_not_read();
         logging::print("INPUT: Loaded %d parameters from %s", file.n_read(), path);
         return run;
     }
 
+    /* ---- helpers ---- */
+
     namespace {
 
-        // the field is aligned with a box axis, and the buffer that balances it is periodic along that axis
+        // read [gravity_static] (field along an axis only)
         void read_gravity_static_parameters(Section gravity_section, gravity_static::Parameters& gravity) {
+
+            // nothing to read without the field along an axis
             if constexpr (!config::gravity_static_axis) return;
+
+            // acceleration (exactly one non-zero component)
             gravity.acceleration =
                 gravity_section.vector("acceleration", "the static acceleration in code units, one component per axis");
             int along = 0;
@@ -144,6 +173,8 @@ namespace params {
                     "it has %d; the field lies along one axis of the box",
                     along);
             }
+
+            // half width of the uniform core
             gravity.core =
                 gravity_section.number("core",
                                        SMALLEST_POSITIVE,
@@ -151,8 +182,10 @@ namespace params {
                                        "the half width of the uniform part around the centre, 0.5 for no buffer");
         }
 
-        // only the keys of the switches turned on
+        // read [astro] (only keys of the options switched on)
         void read_astro_parameters(Section section, astro::Parameters& astro) {
+
+            // code units
             astro.units.length_in_cm = section.number(
                 "UnitLength_in_cm", SMALLEST_POSITIVE, NO_UPPER_END, "the length of the code unit in cm");
             astro.units.mass_in_g =
@@ -160,6 +193,7 @@ namespace params {
             astro.units.velocity_in_cm_per_s = section.number(
                 "UnitVelocity_in_cm_per_s", SMALLEST_POSITIVE, NO_UPPER_END, "the velocity of the code unit in cm/s");
 
+            // NFW halo
             if constexpr (config::gravity_static_nfw) {
                 astro.halo_mass_in_solar_masses =
                     section.number("M_NFW", SMALLEST_POSITIVE, NO_UPPER_END, "the mass of the NFW halo in Msun");
@@ -168,24 +202,32 @@ namespace params {
                 astro.hubble_constant_in_km_per_s_mpc =
                     section.number("H0", SMALLEST_POSITIVE, NO_UPPER_END, "the Hubble constant in km/s/Mpc");
             }
+
+            // galaxy
             if constexpr (config::gravity_static_hernquist || config::star_feedback) {
                 astro.galaxy_mass_in_solar_masses =
                     section.number("M_BCG", 0.0, NO_UPPER_END, "the mass of the galaxy in Msun");
                 astro.galaxy_radius_in_kpc =
                     section.number("R_BCG", SMALLEST_POSITIVE, NO_UPPER_END, "the radius of the galaxy in kpc");
             }
+
+            // black hole
             if constexpr (config::gravity_static_smbh) {
                 astro.black_hole_mass_in_solar_masses =
                     section.number("M_BH", 0.0, NO_UPPER_END, "the black hole mass in Msun");
                 astro.black_hole_softening_in_kpc = section.number(
                     "smbh_softening", SMALLEST_POSITIVE, NO_UPPER_END, "the softening of the black hole in kpc");
             }
+
+            // cooling
             if constexpr (config::cooling) {
                 astro.cooling_table = section.text(
                     "cooling_table", "the cooling table: log10 temperature in K, log10 rate in erg cm^3/s");
                 astro.temperature_floor_in_k =
                     section.number("T_floor", SMALLEST_POSITIVE, NO_UPPER_END, "the lowest temperature in K");
             }
+
+            // star formation and feedback
             if constexpr (config::star_feedback) {
                 astro.supernova_rate_per_year_and_solar_mass =
                     section.number("Gamma_SNIa", 0.0, NO_UPPER_END, "the supernova Ia rate per year and Msun of stars");
@@ -202,10 +244,14 @@ namespace params {
                 astro.star_formation_radius_in_kpc =
                     section.number("R_SF", 0.0, NO_UPPER_END, "the radius inside which stars form, in kpc");
             }
+
+            // accretion
             if constexpr (config::star_feedback || config::agn) {
                 astro.accretion_radius_in_kpc = section.number(
                     "R_acc", 0.0, NO_UPPER_END, "the radius of the cold gas the black hole feeds on, in kpc");
             }
+
+            // AGN
             if constexpr (config::agn) {
                 astro.cold_temperature_in_k = section.number(
                     "T_cold_acc", 0.0, NO_UPPER_END, "the temperature below which gas feeds the black hole, in K");
@@ -217,6 +263,8 @@ namespace params {
                     section.number("R_T", SMALLEST_POSITIVE, NO_UPPER_END, "the radius of the heated sphere in kpc");
                 astro.thermal_share = section.number("f_T", 0.0, 1.0, "the share of the feedback as heat");
             }
+
+            // AGN jets
             if constexpr (config::agn_kinetic) {
                 astro.kinetic_share = section.number("f_K", 0.0, 1.0, "the share of the feedback in the jets");
                 astro.jet_radius_in_kpc =
@@ -228,6 +276,8 @@ namespace params {
                 astro.jet_speed_cap_in_speed_of_light =
                     section.number("v_cap", SMALLEST_POSITIVE, 1.0, "the largest speed in a jet, in speeds of light");
             }
+
+            // limiters
             if constexpr (config::limiters) {
                 astro.limited_radius_in_kpc =
                     section.number("R_lim", 0.0, NO_UPPER_END, "the radius of the limiters in kpc");
@@ -238,7 +288,9 @@ namespace params {
             }
         }
 
+        // read and parse the config file
         ParameterFile::ParameterFile(const char* path) : path(path) {
+
             std::ifstream file(path);
             if (!file.is_open()) logging::stop_run("INPUT: cannot open the config file %s", path);
             std::stringstream text;
@@ -247,19 +299,26 @@ namespace params {
             if (!error.empty()) logging::stop_run("INPUT: %s, %s", path, error.c_str());
         }
 
+        // get a section (empty if not in the file)
         Section ParameterFile::section(const char* name) {
             return Section(*this, name);
         }
 
-        // how the macros of a table in the file differ from those of the build, "" if they do not
+        // get difference between options in the file and in the build ("" if the same)
         std::string difference(const std::string& wanted, const std::string& built) {
+
+            // same options
             if (wanted == built) return "";
+
+            // split into words
             std::set<std::string> in_file, in_build;
             std::istringstream    file_words(wanted), build_words(built);
             for (std::string word; file_words >> word;)
                 in_file.insert(word);
             for (std::string word; build_words >> word;)
                 in_build.insert(word);
+
+            // words only in the file or only in the build
             std::string only_file, only_build;
             for (const std::string& word : in_file)
                 if (!in_build.count(word)) only_file += " " + word;
@@ -269,10 +328,10 @@ namespace params {
                    "; only in the build:" + (only_build.empty() ? std::string(" none") : only_build);
         }
 
-        // the options are compared as config_options.py wrote them into the build. [options] changes the physics, so
-        // a run never goes with others than its file; [build] (GPU, MPI, OpenMP, profiling) does not, so the same file
-        // can run on another machine, with a warning
+        // stop run if [options] differ from this build (only warn for [build])
         void ParameterFile::stop_if_built_with_other_options() const {
+
+            // [options] change the physics: stop
             const std::string options =
                 difference(toml::compile_time_options(document, "options"), CONFIG_OPTIONS_BUILT);
             if (!options.empty()) {
@@ -282,6 +341,8 @@ namespace params {
                                   options.c_str(),
                                   path.c_str());
             }
+
+            // [build] (GPU, MPI, OpenMP, profiling) does not: warn
             const std::string build = difference(toml::compile_time_options(document, "build"), CONFIG_BUILD_BUILT);
             if (!build.empty()) {
                 logging::warn("INPUT: WARNING, the [build] of %s is not the one of this build, %s. The run goes on, "
@@ -291,8 +352,10 @@ namespace params {
             }
         }
 
-        // a key no parameter of this run reads is a typo, or belongs to an option that is off
+        // stop run if a key was not read (typo, or key of an option that is off)
         void ParameterFile::stop_if_a_key_was_not_read() const {
+
+            // find keys not read
             std::string not_read;
             for (const auto& [name, section] : document) {
                 if (toml::is_compile_time(name)) continue;
@@ -301,17 +364,23 @@ namespace params {
                     if (read.count(key) == 0) not_read += (not_read.empty() ? "" : ", ") + key;
                 }
             }
+
+            // stop run
             if (!not_read.empty()) {
                 logging::stop_run("INPUT: %s in %s is not a parameter of this run", not_read.c_str(), path.c_str());
             }
         }
 
+        // check if key is in the section
         bool Section::has(const char* key) const {
+
             const auto section = file.document.find(name);
             return section != file.document.end() && section->second.count(key) > 0;
         }
 
+        // get value of key (stops run if missing)
         const toml::Value& Section::value(const char* key, const char* meaning) {
+
             const auto section = file.document.find(name);
             if (section == file.document.end() || section->second.count(key) == 0) {
                 logging::stop_run(
@@ -321,8 +390,9 @@ namespace params {
             return section->second.at(key);
         }
 
-        // a value as it stands in the file, for the messages
+        // write value as in the file (for messages)
         std::string as_written(const toml::Value& value) {
+
             if (value.kind == toml::Value::Kind::string) return "\"" + value.text + "\"";
             if (value.kind != toml::Value::Kind::array) return value.text;
             std::string items;
@@ -331,7 +401,9 @@ namespace params {
             return "[" + items + "]";
         }
 
+        // stop run with an error about key
         void Section::stop(const char* key, const char* problem, const char* meaning) {
+
             const toml::Value& wrong = file.document.at(name).at(key);
             logging::stop_run("INPUT: %s = %s on line %d of %s %s; %s is %s",
                               where(key).c_str(),
@@ -343,7 +415,9 @@ namespace params {
                               meaning);
         }
 
+        // read a number in [smallest, largest]
         double Section::number(const char* key, double smallest, double largest, const char* meaning) {
+
             const toml::Value& found = value(key, meaning);
             if (!found.is_number()) stop(key, "is not a number", meaning);
             if (!(found.number >= smallest && found.number <= largest)) {
@@ -353,25 +427,33 @@ namespace params {
             return found.number;
         }
 
+        // read a whole number in [smallest, largest]
         long Section::whole_number(const char* key, long smallest, long largest, const char* meaning) {
+
             const double found = number(key, (double)smallest, (double)largest, meaning);
             if (found != std::floor(found)) stop(key, "must be a whole number", meaning);
             return (long)found;
         }
 
+        // read a "string"
         std::string Section::text(const char* key, const char* meaning) {
+
             const toml::Value& found = value(key, meaning);
             if (found.kind != toml::Value::Kind::string) stop(key, "must be a \"string\" in double quotes", meaning);
             return found.text;
         }
 
+        // read true or false
         bool Section::flag(const char* key, const char* meaning) {
+
             const toml::Value& found = value(key, meaning);
             if (found.kind != toml::Value::Kind::boolean) stop(key, "must be true or false", meaning);
             return found.boolean;
         }
 
+        // read dim numbers
         Vec Section::vector(const char* key, const char* meaning) {
+
             const toml::Value& found = value(key, meaning);
             bool               valid = found.kind == toml::Value::Kind::array && (int)found.items.size() == config::dim;
             Vec                result{};
@@ -386,7 +468,9 @@ namespace params {
             return result;
         }
 
+        // write range in words (for messages)
         std::string range_in_words(double smallest, double largest) {
+
             char low[64], high[64];
             std::snprintf(low, sizeof(low), "at least %g", smallest);
             std::snprintf(high, sizeof(high), " and at most %g", largest);

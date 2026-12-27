@@ -1,4 +1,4 @@
-// implements the communication between ranks (mpi.h)
+//  MPI module: implementation of mpi.h
 
 #include "mpi/mpi.h"
 
@@ -19,9 +19,18 @@
 
 namespace mpi {
 
+    /* ---- constants and helpers ---- */
+
     namespace {
 
-        // the comm world, set once at init
+#ifdef USE_MPI
+        constexpr int TAG_OF_KNOWN_COUNTS               = 6001;   // tag for counts from known senders
+        constexpr int TAG_OF_ITEMS                      = 6002;   // tag for items
+        constexpr int FIRST_TAG_OF_COUNTS_FROM_ANY_RANK = 7000;   // first tag for counts from unknown senders
+        constexpr int TAGS_OF_COUNTS_FROM_ANY_RANK      = 4096;   // number of these tags (new tag per call)
+#endif
+
+        // stores rank info and communicators (set at init)
         struct World {
             int rank      = 0;
             int nranks    = 1;
@@ -29,23 +38,15 @@ namespace mpi {
             int node_size = 1;
 #ifdef USE_MPI
             MPI_Comm comm = MPI_COMM_NULL;
-            MPI_Comm node = MPI_COMM_NULL; // the ranks of this node
+            MPI_Comm node = MPI_COMM_NULL; // ranks of this node
 #endif
         };
         World world;
 
+        // kind of reduction
         enum class Operation { min, max, sum };
 
-        // between two ranks MPI keeps the order of the messages of one tag, so these two need no more than that
-#ifdef USE_MPI
-        constexpr int TAG_OF_KNOWN_COUNTS = 6001;
-        constexpr int TAG_OF_ITEMS        = 6002;
-
-        // a rank can already be in the next counts_from_any_rank while another one still is in this one
-        constexpr int FIRST_TAG_OF_COUNTS_FROM_ANY_RANK = 7000;
-        constexpr int TAGS_OF_COUNTS_FROM_ANY_RANK      = 4096;
-#endif
-
+        // helpers (defined at end of file)
         template <typename Number> Number combined_over_ranks(Number value, Operation operation);
 #ifdef USE_MPI
         int tag_of_next_counts_from_any_rank();
@@ -56,24 +57,32 @@ namespace mpi {
 
     } // namespace
 
+    /* ---- start and stop ---- */
+
+    // start MPI
     void init(int* argc, char*** argv) {
+
 #ifdef USE_MPI
+        // start MPI, get rank and number of ranks
         MPI_Init(argc, argv);
         MPI_Comm_dup(MPI_COMM_WORLD, &world.comm);
         MPI_Comm_rank(world.comm, &world.rank);
         MPI_Comm_size(world.comm, &world.nranks);
 
-        // the ranks that share this node, and the place of this rank among them
+        // get ranks on this node, and the rank of this rank among them
         MPI_Comm_split_type(world.comm, MPI_COMM_TYPE_SHARED, world.rank, MPI_INFO_NULL, &world.node);
         MPI_Comm_rank(world.node, &world.node_rank);
         MPI_Comm_size(world.node, &world.node_size);
 #else
+        // unused without MPI
         (void)argc;
         (void)argv;
 #endif
     }
 
+    // end MPI
     void finalize() {
+
 #ifdef USE_MPI
         MPI_Comm_free(&world.node);
         MPI_Comm_free(&world.comm);
@@ -81,12 +90,32 @@ namespace mpi {
 #endif
     }
 
+    // get communicator
 #ifdef USE_MPI
     MPI_Comm communicator() {
         return world.comm;
     }
 #endif
 
+    // flush output and stop all ranks
+    void stop_all_ranks() {
+
+        // flush output
+        std::fflush(nullptr);
+
+        // stop all ranks
+#ifdef USE_MPI
+        int started = 0;
+        MPI_Initialized(&started);
+        if (started) MPI_Abort(MPI_COMM_WORLD, 1);
+#endif
+
+        std::exit(1);
+    }
+
+    /* ---- rank info ---- */
+
+    // get rank, number of ranks, and if this is rank 0
     int rank() {
         return world.rank;
     }
@@ -96,6 +125,8 @@ namespace mpi {
     bool is_root() {
         return world.rank == 0;
     }
+
+    // get rank and number of ranks on this node
     int node_rank() {
         return world.node_rank;
     }
@@ -103,7 +134,9 @@ namespace mpi {
         return world.node_size;
     }
 
+    // gather a value from all ranks on this node
     std::vector<long long> gather_on_node(long long value) {
+
         std::vector<long long> value_of_node_rank(world.node_size, value);
 #ifdef USE_MPI
         const timers::Scope timer("MPI_GATHER", timers::Type::mpi);
@@ -112,9 +145,13 @@ namespace mpi {
         return value_of_node_rank;
     }
 
+    // get MPI library info for the log
     std::vector<std::string> about_library() {
+
         std::vector<std::string> lines;
 #ifdef USE_MPI
+
+        // GPU support (CUDA only)
 #ifdef CUDA
 #ifdef GPU_AWARE_MPI
         lines.push_back("GPU_AWARE_MPI is set");
@@ -128,6 +165,8 @@ namespace mpi {
             lines.push_back(std::string("MPI MPICH_GPU_SUPPORT_ENABLED = ") + enabled);
         }
 #endif
+
+        // library version
         char version[MPI_MAX_LIBRARY_VERSION_STRING] = {0};
         int  length                                  = 0;
         if (MPI_Get_library_version(version, &length) == MPI_SUCCESS) {
@@ -137,16 +176,9 @@ namespace mpi {
         return lines;
     }
 
-    void stop_all_ranks() {
-        std::fflush(nullptr);
-#ifdef USE_MPI
-        int started = 0;
-        MPI_Initialized(&started);
-        if (started) MPI_Abort(MPI_COMM_WORLD, 1);
-#endif
-        std::exit(1);
-    }
+    /* ---- reductions ---- */
 
+    // min / max / sum over all ranks
     int min_over_ranks(int value) {
         return combined_over_ranks(value, Operation::min);
     }
@@ -172,31 +204,42 @@ namespace mpi {
         return combined_over_ranks(value, Operation::sum);
     }
 
+    // sum over all ranks (n values, in place)
     void sum_over_ranks(long long* values, int n) {
+
 #ifdef USE_MPI
         const timers::Scope timer("MPI_REDUCE", timers::Type::mpi);
         MPI_Allreduce(MPI_IN_PLACE, values, n, MPI_LONG_LONG, MPI_SUM, world.comm);
 #else
+        // unused without MPI
         (void)values;
         (void)n;
 #endif
     }
 
+    // max over all ranks (n values, in place)
     void max_over_ranks(double* values, int n) {
+
 #ifdef USE_MPI
         const timers::Scope timer("MPI_REDUCE", timers::Type::mpi);
         MPI_Allreduce(MPI_IN_PLACE, values, n, MPI_DOUBLE, MPI_MAX, world.comm);
 #else
+        // unused without MPI
         (void)values;
         (void)n;
 #endif
     }
 
+    // check if value is true on any rank
     bool on_any_rank(bool value) {
         return max_over_ranks(value ? 1 : 0) == 1;
     }
 
+    /* ---- gathers ---- */
+
+    // gather a value from all ranks
     void gather_from_all_ranks(long long value, long long* value_of_rank) {
+
 #ifdef USE_MPI
         const timers::Scope timer("MPI_GATHER", timers::Type::mpi);
         MPI_Allgather(&value, 1, MPI_LONG_LONG, value_of_rank, 1, MPI_LONG_LONG, world.comm);
@@ -205,32 +248,37 @@ namespace mpi {
 #endif
     }
 
+    // gather items from all ranks (as bytes)
     std::vector<char> gather_items_from_all_ranks(const void* items, int n, int item_bytes) {
+
 #ifdef USE_MPI
         const timers::Scope timer("MPI_GATHER", timers::Type::mpi);
 
+        // gather bytes of each rank
         std::vector<int> bytes_of_rank(world.nranks), first_byte(world.nranks, 0);
-
-        const int bytes = n * item_bytes;
-
+        const int        bytes = n * item_bytes;
         MPI_Allgather(&bytes, 1, MPI_INT, bytes_of_rank.data(), 1, MPI_INT, world.comm);
 
-        for (int r = 1; r < world.nranks; r++)
-            first_byte[r] = first_byte[r - 1] + bytes_of_rank[r - 1];
+        // first byte of each rank in the result
+        for (int rank = 1; rank < world.nranks; rank++)
+            first_byte[rank] = first_byte[rank - 1] + bytes_of_rank[rank - 1];
 
+        // gather items
         std::vector<char> all(first_byte[world.nranks - 1] + bytes_of_rank[world.nranks - 1]);
-
         MPI_Allgatherv(
             items, bytes, MPI_BYTE, all.data(), bytes_of_rank.data(), first_byte.data(), MPI_BYTE, world.comm);
 
         return all;
 #else
+        // single rank: copy items
         const char* first = static_cast<const char*>(items);
         return std::vector<char>(first, first + (size_t)n * item_bytes);
 #endif
     }
 
+    // gather one item from all ranks
     void gather_one_item_from_all_ranks(const void* item, int item_bytes, void* all_items) {
+
 #ifdef USE_MPI
         const timers::Scope timer("MPI_GATHER", timers::Type::mpi);
         MPI_Allgather(item, item_bytes, MPI_BYTE, all_items, item_bytes, MPI_BYTE, world.comm);
@@ -239,36 +287,46 @@ namespace mpi {
 #endif
     }
 
+    /* ---- exchange of items ---- */
+
+    // remove all blocks
     void Blocks::clear() {
+
         ranks.clear();
         counts.clear();
         first.clear();
         total = 0;
     }
 
+    // add a block
     void Blocks::add(int rank, int count) {
+
         ranks.push_back(rank);
         counts.push_back(count);
         first.push_back(total);
         total += count;
     }
 
+    // make blocks for all ranks with count > 0
     Blocks blocks_of_counts(const int* count, int n_ranks) {
+
         Blocks blocks;
-        for (int r = 0; r < n_ranks; r++) {
-            if (count[r] > 0) blocks.add(r, count[r]);
+        for (int rank = 0; rank < n_ranks; rank++) {
+            if (count[rank] > 0) blocks.add(rank, count[rank]);
         }
         return blocks;
     }
 
-    // the counts go out as synchronous sends, which end when they are taken; a rank joins the reduction once all its
-    // sends have ended, so when the reduction ends every count of every rank has been taken
+    // get counts of items from unknown senders (returns sum of to_sum)
     long long counts_from_any_rank(const Blocks& out, long long to_sum, Blocks& in) {
+
 #ifdef USE_MPI
         const timers::Scope              timer("MPI_COUNTS", timers::Type::mpi);
         const int                        tag = tag_of_next_counts_from_any_rank();
-        std::vector<std::pair<int, int>> came;
+        std::vector<std::pair<int, int>> came; // rank and count of each count that came
         std::vector<MPI_Request>         sends;
+
+        // send counts (own count needs no send)
         for (size_t b = 0; b < out.ranks.size(); b++) {
             if (out.ranks[b] == world.rank) {
                 came.emplace_back(world.rank, out.counts[b]);
@@ -278,6 +336,7 @@ namespace mpi {
             MPI_Issend(&out.counts[b], 1, MPI_INT, out.ranks[b], tag, world.comm, &sends.back());
         }
 
+        // take counts until all ranks joined the sum (a rank joins once all its counts were received)
         long long   sum        = 0;
         MPI_Request reduction  = MPI_REQUEST_NULL;
         bool        has_joined = false;
@@ -291,24 +350,33 @@ namespace mpi {
                 has_joined = true;
             }
         }
+
+        // make blocks from the counts
         blocks_of_counts_that_came(came, in);
         return sum;
 #else
+        // single rank: own counts only
         in = out;
         return to_sum;
 #endif
     }
 
+    // get counts of items from known senders
     void counts_from_known_ranks(const Blocks& out, const std::vector<int>& senders, Blocks& in) {
+
 #ifdef USE_MPI
         const timers::Scope      timer("MPI_COUNTS", timers::Type::mpi);
-        std::vector<int>         came(senders.size(), 0);
+        std::vector<int>         came(senders.size(), 0); // count of each sender
         std::vector<MPI_Request> requests;
+
+        // receive count from each sender
         for (size_t j = 0; j < senders.size(); j++) {
             if (senders[j] == world.rank) continue;
             requests.emplace_back();
             MPI_Irecv(&came[j], 1, MPI_INT, senders[j], TAG_OF_KNOWN_COUNTS, world.comm, &requests.back());
         }
+
+        // send count to each receiver (own count is copied)
         for (size_t b = 0; b < out.ranks.size(); b++) {
             if (out.ranks[b] == world.rank) {
                 const size_t j = std::lower_bound(senders.begin(), senders.end(), world.rank) - senders.begin();
@@ -318,24 +386,33 @@ namespace mpi {
             requests.emplace_back();
             MPI_Isend(&out.counts[b], 1, MPI_INT, out.ranks[b], TAG_OF_KNOWN_COUNTS, world.comm, &requests.back());
         }
+
+        // wait for all
         if (!requests.empty()) MPI_Waitall((int)requests.size(), requests.data(), MPI_STATUSES_IGNORE);
 
+        // make blocks from the counts
         in.clear();
         for (size_t j = 0; j < senders.size(); j++)
             in.add(senders[j], came[j]);
 #else
+        // single rank: own counts only
         (void)senders;
         in = out;
 #endif
     }
 
+    // send and receive items (own block is copied by device::exchange_items)
     void exchange_items(const void* send, const Blocks& out, void* receive, const Blocks& in, int item_bytes) {
+
 #ifdef USE_MPI
         const timers::Scope timer("MPI_ITEMS", timers::Type::mpi);
-        MPI_Datatype        item;
+
+        // MPI type of one item
+        MPI_Datatype item;
         MPI_Type_contiguous(item_bytes, MPI_BYTE, &item);
         MPI_Type_commit(&item);
 
+        // receive items
         std::vector<MPI_Request> requests;
         for (size_t b = 0; b < in.ranks.size(); b++) {
             if (in.ranks[b] == world.rank || in.counts[b] == 0) continue;
@@ -348,6 +425,8 @@ namespace mpi {
                       world.comm,
                       &requests.back());
         }
+
+        // send items
         for (size_t b = 0; b < out.ranks.size(); b++) {
             if (out.ranks[b] == world.rank || out.counts[b] == 0) continue;
             requests.emplace_back();
@@ -359,9 +438,12 @@ namespace mpi {
                       world.comm,
                       &requests.back());
         }
+
+        // wait for all, then free type
         if (!requests.empty()) MPI_Waitall((int)requests.size(), requests.data(), MPI_STATUSES_IGNORE);
         MPI_Type_free(&item);
 #else
+        // unused without MPI
         (void)send;
         (void)out;
         (void)receive;
@@ -370,9 +452,12 @@ namespace mpi {
 #endif
     }
 
+    /* ---- helpers ---- */
+
     namespace {
 
 #ifdef USE_MPI
+        // get MPI type of a number
         template <typename Number> MPI_Datatype mpi_type_of();
         template <> MPI_Datatype mpi_type_of<int>() {
             return MPI_INT;
@@ -384,7 +469,9 @@ namespace mpi {
             return MPI_DOUBLE;
         }
 
+        // get MPI operation
         MPI_Op mpi_operation_of(Operation operation) {
+
             switch (operation) {
             case Operation::min:
                 return MPI_MIN;
@@ -397,43 +484,56 @@ namespace mpi {
         }
 #endif
 
+        // combine value over all ranks (min, max or sum)
         template <typename Number> Number combined_over_ranks(Number value, Operation operation) {
+
 #ifdef USE_MPI
             const timers::Scope timer("MPI_REDUCE", timers::Type::mpi);
             Number              result;
             MPI_Allreduce(&value, &result, 1, mpi_type_of<Number>(), mpi_operation_of(operation), world.comm);
             return result;
 #else
+            // single rank: value itself
             (void)operation;
             return value;
 #endif
         }
 
 #ifdef USE_MPI
-        // every rank calls counts_from_any_rank equally often, so all agree on the tag
+        // get tag of next counts_from_any_rank (same on all ranks)
         int tag_of_next_counts_from_any_rank() {
+
             static int calls = 0;
             calls            = (calls + 1) % TAGS_OF_COUNTS_FROM_ANY_RANK;
             return FIRST_TAG_OF_COUNTS_FROM_ANY_RANK + calls;
         }
 
+        // take one count that came (if any)
         void take_a_count_that_came(int tag, std::vector<std::pair<int, int>>& came) {
+
+            // check if a count came
             int        arrived = 0;
             MPI_Status status;
             MPI_Iprobe(MPI_ANY_SOURCE, tag, world.comm, &arrived, &status);
             if (!arrived) return;
+
+            // receive it
             int count = 0;
             MPI_Recv(&count, 1, MPI_INT, status.MPI_SOURCE, tag, world.comm, MPI_STATUS_IGNORE);
             came.emplace_back(status.MPI_SOURCE, count);
         }
 
+        // check if all sends were received
         bool all_are_taken(std::vector<MPI_Request>& sends) {
+
             int all_taken = 1;
             if (!sends.empty()) MPI_Testall((int)sends.size(), sends.data(), &all_taken, MPI_STATUSES_IGNORE);
             return all_taken != 0;
         }
 
+        // make blocks from counts that came (sorted by rank)
         void blocks_of_counts_that_came(std::vector<std::pair<int, int>>& came, Blocks& in) {
+
             std::sort(came.begin(), came.end());
             in.clear();
             for (const auto& [rank, count] : came)

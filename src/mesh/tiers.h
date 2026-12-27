@@ -1,23 +1,22 @@
 #pragma once
 
-// building the open cells of one round, in tiers.cu (included by the .cu files of mesh)
+//  Mesh module: builds the open cells of a round (used by the .cu files of mesh)
+//      - fast and slow tier on the GPU, exact tier on the CPU
 
 #include "mesh/mesh.h"
 
 namespace mesh {
 
-    // a ball may not reach beyond this part of the box, where a cell would meet its own periodic copy
-    constexpr double MAX_BALL_RADIUS = 0.49;
+    constexpr double MAX_BALL_RADIUS    = 0.49;                           // beyond, a cell meets its periodic copy
+    constexpr int    NEAREST_NEIGHBOURS = (config::dim == 2) ? 15 : 35;   // first cuts of a cell (and first guess)
 
-    // nearest neighbours a cell is first cut by, in every tier; the first guess of a ball reaches the farthest of them
-    constexpr int NEAREST_NEIGHBOURS = (config::dim == 2) ? 15 : 35;
-
-    // cells built per tier, not counting cells built again for want of room
+    // stores cells built per tier (without builds again for room)
     struct CellsPerTier {
         long long fast  = 0;
         long long slow  = 0;
         long long exact = 0;
 
+        // add counts
         void add(const CellsPerTier& more) {
             fast += more.fast;
             slow += more.slow;
@@ -25,7 +24,7 @@ namespace mesh {
         }
     };
 
-    // builds the open cells of the round; each ends certain or asks for more points; the run stops if one fails
+    // build open cells of the round (each ends certain or asks for more points)
     CellsPerTier build_open_cells(int                       n_cells,
                                   const domain::Domain&     domain,
                                   double                    drift_margin,

@@ -1,6 +1,9 @@
 #pragma once
 
-// Who steps when: the top step and its ticks, the step of every cell, the syncs, and the times of the faces.
+//  Timesteps module:
+//      - chooses the top step and the step of each cell
+//      - finds the next sync (tick where steps end) and its active cells
+//      - calculates the flux times of the faces and the times of the sources
 
 #include "config/config.h"
 #include "device/device.h"
@@ -9,53 +12,56 @@
 
 namespace timesteps {
 
-    struct StepPointers;
-
-    // a top step has 2^FINEST_BIN ticks; a step of bin b lasts 2^(FINEST_BIN - b) of them
-    constexpr int FINEST_BIN         = 29;
+    constexpr int FINEST_BIN         = 29;   // top step has 2^FINEST_BIN ticks, bin b has steps of 2^-b top steps
     constexpr int TICKS_PER_TOP_STEP = 1 << FINEST_BIN;
+    constexpr int BINS_KEPT_FREE     = 3;    // finer bins kept free (so CFL steps can still shrink)
 
-    // a top step begins with this many finer bins free, so that a cell whose CFL step shrinks can still go finer
-    constexpr int BINS_KEPT_FREE = 3;
-
-    // the line in the log between two top steps
+    // line in the log between two top steps
     constexpr const char* LINE_BETWEEN_TOP_STEPS =
         "==========================================================================";
 
-    // a tick where at least one step ends; at the end of a top step begin_steps moves it to tick 0 of the next
+    struct StepPointers;
+
+    /* ---- syncs and steps ---- */
+
+    // stores a sync (tick where at least one step ends)
     struct Sync {
-        int    tick; // in the current top step
+        int    tick; // tick in the current top step
         double time;
-        bool   ends_top_step; // every step ends here
+        bool   ends_top_step; // all steps end here
     };
 
-    // a face gets the first half of its flux when it opens, the second when it closes
+    // half of a face flux (1st: when the face opens, 2nd: when it closes)
     enum class Half { first, second };
 
-    // the time the sources of a cell get in one half of its step: of_cell[c] with individual timesteps, else every
+    // stores source time of each cell for one half of its step
     struct SourceTimes {
-        const double* of_cell;
-        double        every;
+        const double* of_cell; // per cell (individual timesteps)
+        double        every;   // for all cells (else)
+
+        // get source time of a cell
         HD double operator[](int cell) const { return of_cell ? of_cell[cell] : every; }
     };
 
+    // stores times of a face at this sync
     struct FaceTimes {
-        double dt; // the time its flux counts for, never below 0; 0: no flux at this sync
-        double since_start_of_cell; // how far each side is predicted: the time since its step began
+        double dt;                  // flux time (0: no flux at this sync)
+        double since_start_of_cell; // time since step start (for prediction)
         double since_start_of_neighbour;
     };
 
-    // the step of every cell and ghost cell; with one bin the arrays stay empty
+    // stores the step of each cell and ghost cell (empty with one bin)
     struct CellSteps {
-        device::Array<int> bin{"cells: bins of the steps", 0}; // 0: the whole top step; b: 2^-b of it
-        device::Array<int> start{"cells: starts of the steps", 0}; // the tick it began at
-        device::Array<int> planned_end{"cells: planned ends of the steps", 0}; // its faces opened with this plan
-        device::Array<int> end{"cells: ends of the steps", 0}; // the planned end, or the sync a source ended it at
-        device::Array<int> needed_bin{"cells: needed bins", 0}; // what its CFL step and its face neighbours ask for
+        device::Array<int> bin{"cells: bins of the steps", 0}; // step is 2^-bin top steps
+        device::Array<int> start{"cells: starts of the steps", 0}; // tick it started at
+        device::Array<int> planned_end{"cells: planned ends of the steps", 0}; // faces opened with this end
+        device::Array<int> end{"cells: ends of the steps", 0}; // planned end, or earlier if a source ended it
+        device::Array<int> needed_bin{"cells: needed bins", 0}; // bin needed by CFL step and neighbours
     };
 
-    // calls function(array) for every array of the steps; with one bin for none
+    // call function on each array of the steps (none with one bin)
     template <typename Function> void for_each_field(CellSteps& steps, Function function) {
+
         if constexpr (config::individual_timesteps) {
             function(steps.bin);
             function(steps.start);
@@ -65,19 +71,21 @@ namespace timesteps {
         }
     }
 
-    // the coarsest and finest bin of some cells
+    // stores coarsest and finest bin of some cells
     struct BinRange {
         int coarsest;
         int finest;
     };
 
-    // a sync that ends a top step, where every cell begins its first step
+    // get first sync (all cells begin their first step)
     Sync first_sync(double start_time);
 
-    // the top step the run is in, and the work of the syncs
+    /* ---- top step ---- */
+
+    // stores the current top step
     class TopStep {
       public:
-        // START: a new top step if one ended, then the bins and steps of the active cells; collective
+        // START: begin a new top step if needed, then the steps of the active cells
         void begin_steps(const mesh::CellList&     active,
                          const double*             cfl_step,
                          double                    stop_time,
@@ -86,50 +94,50 @@ namespace timesteps {
                          Sync&                     sync,
                          CellSteps&                steps);
 
-        // a CFL step at least this long gives the same top step and bins as any longer one
+        // get longest CFL step that matters (longer ones give the same steps)
         double longest_step_that_matters(const Sync& sync, double stop_time) const;
 
+        // get length of this top step
         double length_of_this_top_step() const { return length; }
 
-        // TIME: the earliest end of a step on this rank; the next sync is the earliest over all ranks, at that tick
+        // TIME: get earliest step end on this rank / sync at a tick
         int earliest_end_here(const CellSteps& steps, int n_cells) const;
         Sync sync_at(int tick) const;
 
-        // every cell at the end of a top step, else those whose step ends at the sync; holds until the next call
+        // get active cells (cells whose step ends now)
         mesh::CellList active_cells(const Sync& sync, const mesh::MeshPointers& mesh, const CellSteps& steps);
 
-        // a source switched on: every step longer than its new CFL step ends at this sync; collective
+        // end steps that are too long now (after a source switched on)
         void end_steps_longer_than(const double*             cfl_step,
                                    const Sync&               sync,
                                    const mesh::MeshPointers& mesh,
                                    ghosts::Ghosts&           ghosts,
                                    CellSteps&                steps);
 
-        // the active cells, their face neighbours, the cells next to an active ghost cell; holds until the next call
+        // get cells with fluxes at this sync (active cells and their neighbours)
         mesh::CellList cells_with_faces_at_sync(const Sync&               sync,
                                                 const mesh::CellList&     active,
                                                 const mesh::MeshPointers& mesh,
                                                 const CellSteps&          steps);
 
-        // the fastest mesh speed of the active cells of this rank; the integrator takes the fastest over all ranks
-        // (take_fastest_mesh_speed) with the next sync, in one reduction
+        // remember / get / take fastest mesh speed (integrator takes the max over ranks)
         void remember_fastest_mesh_speed(const mesh::CellList& active, const Vec* mesh_velocity);
         double fastest_mesh_speed_here() const { return fastest_here; }
         void take_fastest_mesh_speed(double over_ranks);
 
-        // how far a seed may have moved since the start of the top step
+        // get max distance a seed moved in this top step
         double drift_margin(const Sync& sync) const;
 
-        // time the sources of the active cells get in this half; source_clock[c] is the tick they ran up to
+        // get source times of active cells for this half
         SourceTimes times_of_sources(Half                  half,
                                      const mesh::CellList& active,
                                      const CellSteps&      steps,
                                      double*               source_clock);
 
-        // what kernels need at a sync
+        // get pointers for GPU kernels
         StepPointers pointers(const Sync& sync, const CellSteps& steps) const;
 
-        // START in the log: a new top step or an empty line, then the first halves of the fluxes; collective
+        // START in log: top step, then 1st halves of fluxes
         void print_begin_of_steps(const Sync&               sync,
                                   int                       step,
                                   double                    seconds_left,
@@ -137,55 +145,59 @@ namespace timesteps {
                                   const mesh::CellList&     active,
                                   const CellSteps&          steps);
 
-        // TIME in the log: where the sync lies in the top step, and its active cells; collective
+        // TIME in log: sync and its active cells
         void print_sync(const Sync& sync, const mesh::CellList& active, const CellSteps& steps);
 
-        // FINISH in the log: the second halves of the fluxes
+        // FINISH in log: 2nd halves of fluxes
         void print_end_of_steps() const;
 
-        // one line in the log with the cells of every bin, over all ranks; collective
+        // print cells per bin (all ranks)
         void print_cells_per_bin(const CellSteps& steps, int n_cells) const;
 
-        // one line in the log with the syncs and the mean steps per cell, over all ranks; collective
+        // print syncs and mean steps per cell (all ranks)
         void print_syncs_and_steps(int n_cells) const;
 
       private:
+        // top step
         double start_time  = 0.0;
-        double end_time    = 0.0; // exactly stop_time when the top step was cut there
+        double end_time    = 0.0; // exactly stop_time if the top step was cut there
         double length      = 0.0;
-        double tick_length = 0.0; // the length / 2^FINEST_BIN
+        double tick_length = 0.0; // length / 2^FINEST_BIN
 
+        // fastest mesh speed
         double fastest_mesh_speed = 0.0; // over all ranks
-        double fastest_here       = 0.0; // of this rank at the last START
+        double fastest_here       = 0.0; // this rank, at the last START
 
-        // what this rank did in the top step so far, for the log
+        // counters for the log (this rank, this top step)
         int       n_syncs      = 0;
         long long n_cell_steps = 0;
 
-        // of the active cells at the last START and TIME, for the log
+        // bins of the active cells at the last START and TIME (for the log)
         BinRange bins_that_begin{0, 0};
         BinRange bins_that_end{0, 0};
 
-        device::Array<int>  active{"timesteps: active cells", 0};
-        device::Array<int>  with_faces{"timesteps: cells whose faces open or close", 0};
-        device::Array<bool> has_faces{"timesteps: marks of the cells whose faces open or close", 0};
-        device::Array<int>  next_need{"timesteps: needs of the next sweep", 0};
-
+        // cell lists and temp arrays
+        device::Array<int>    active{"timesteps: active cells", 0};
+        device::Array<int>    with_faces{"timesteps: cells whose faces open or close", 0};
+        device::Array<bool>   has_faces{"timesteps: marks of the cells whose faces open or close", 0};
+        device::Array<int>    next_need{"timesteps: needs of the next sweep", 0};
         device::Array<double> source_time{"timesteps: times of the sources in a half", 0};
     };
 
-    // work of every cell in the top step, in half cell steps: the steps of its last bin, and half a step for the build
+    /* ---- work and face times ---- */
+
+    // get work of each cell in this top step (for load balancing)
     void work_of_cells(const CellSteps& steps, int n_cells, long* work);
 
-    // times of the face between cell and neighbour in this half of its flux
+    // get flux times of a face in this half
     HD inline FaceTimes face_times(const StepPointers& steps, int cell, int neighbour, Half half);
 
-    // time since the step of a cell or ghost cell began, and the tick it began at
+    // get time since step start / planned step length / start tick of a cell
     HD inline double since_start(const StepPointers& steps, int cell);
     HD inline double planned_length_of_step(const StepPointers& steps, int cell);
     HD inline int start_of_step(const StepPointers& steps, int cell);
 
-    // plain values for kernels; the arrays are null with one bin
+    // stores pointers for GPU kernels (null with one bin)
     struct StepPointers {
         int        tick;
         double     tick_length;
@@ -196,4 +208,5 @@ namespace timesteps {
 
 } // namespace timesteps
 
+// implementation of face times
 #include "face_times.h"

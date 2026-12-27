@@ -1,6 +1,8 @@
 #pragma once
 
-// Communication between ranks; the only module that calls MPI.
+//  MPI module:
+//      - communication between ranks (only module that calls MPI)
+//      - without MPI the same functions work for a single rank
 
 #include <string>
 #include <vector>
@@ -13,30 +15,40 @@
 
 namespace mpi {
 
+    /* ---- start and stop ---- */
+
+    // start / end MPI
+    void init(int* argc, char*** argv);
+    void finalize();
+
+    // get communicator
 #ifdef USE_MPI
     MPI_Comm communicator();
 #endif
 
-    // start and end of MPI; collective
-    void init(int* argc, char*** argv);
-    void finalize();
+    // flush output and stop all ranks
+    [[noreturn]] void stop_all_ranks();
 
+    /* ---- rank info ---- */
+
+    // get rank, number of ranks, and if this is rank 0
     int rank();
     int nranks();
     bool is_root();
-    int node_rank();
-    int node_size(); // ranks on this node
 
-    // the value of every rank on this node, by node rank; collective on the node
+    // get rank and number of ranks on this node
+    int node_rank();
+    int node_size();
+
+    // gather a value from all ranks on this node
     std::vector<long long> gather_on_node(long long value);
 
-    // what the MPI library says about itself and about GPU memory, as lines for the log; none without MPI
+    // get MPI library info for the log
     std::vector<std::string> about_library();
 
-    // flushes the output and stops every rank at once
-    [[noreturn]] void stop_all_ranks();
+    /* ---- reductions ---- */
 
-    // reductions over all ranks; collective
+    // min / max / sum over all ranks
     int min_over_ranks(int value);
     long long min_over_ranks(long long value);
     double min_over_ranks(double value);
@@ -45,42 +57,51 @@ namespace mpi {
     double max_over_ranks(double value);
     long long sum_over_ranks(long long value);
     double sum_over_ranks(double value);
-    void sum_over_ranks(long long* values, int n); // in place
-    void max_over_ranks(double* values, int n); // in place
+
+    // sum / max over all ranks (n values, in place)
+    void sum_over_ranks(long long* values, int n);
+    void max_over_ranks(double* values, int n);
+
+    // check if value is true on any rank
     bool on_any_rank(bool value);
 
-    // gathers value of all ranks into value_of_rank[nranks]; collective
+    /* ---- gathers ---- */
+
+    // gather a value from all ranks
     void gather_from_all_ranks(long long value, long long* value_of_rank);
 
-    // every rank gets the items of all ranks, as bytes; collective
+    // gather items from all ranks (as bytes)
     std::vector<char> gather_items_from_all_ranks(const void* items, int n, int item_bytes);
 
-    // every rank gets one item of every rank, that of rank r at all_items + r * item_bytes; collective
+    // gather one item from all ranks
     void gather_one_item_from_all_ranks(const void* item, int item_bytes, void* all_items);
 
-    // blocks of items for or from other ranks, by rising rank: block b holds counts[b] items from first[b] on
-    struct Blocks {
-        std::vector<int> ranks;
-        std::vector<int> counts;
-        std::vector<int> first;
-        int              total = 0;
+    /* ---- exchange of items ---- */
 
+    // stores blocks of items for or from other ranks (by rising rank)
+    struct Blocks {
+        std::vector<int> ranks; // rank of block
+        std::vector<int> counts; // items in block
+        std::vector<int> first; // first item of block
+        int              total = 0; // items in all blocks
+
+        // remove all blocks
         void clear();
+
+        // add a block
         void add(int rank, int count);
     };
 
-    // the blocks of the ranks r with count[r] > 0
+    // make blocks for all ranks with count > 0
     Blocks blocks_of_counts(const int* count, int n_ranks);
 
-    // every rank learns how many items come, from ranks it does not know; returns the sum of to_sum; collective
+    // get counts of items from unknown senders (returns sum of to_sum)
     long long counts_from_any_rank(const Blocks& out, long long to_sum, Blocks& in);
 
-    // the same when the senders are known, by rising rank: each of them sends a count, also 0, and each rank of out
-    // gets one; no other rank takes part
+    // get counts of items from known senders
     void counts_from_known_ranks(const Blocks& out, const std::vector<int>& senders, Blocks& in);
 
-    // the items of out go to their ranks and those of in come in; only ranks with items take part; leaves out the
-    // block of this rank (device::exchange_items copies that one)
+    // send and receive items (own block is copied by device::exchange_items)
     void exchange_items(const void* send, const Blocks& out, void* receive, const Blocks& in, int item_bytes);
 
 } // namespace mpi

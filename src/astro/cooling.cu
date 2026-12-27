@@ -1,4 +1,4 @@
-// implements the cooling table (cooling.h)
+//  Astro module: implementation of cooling.h
 
 #include "astro/cooling.h"
 
@@ -11,10 +11,16 @@
 
 namespace astro {
 
+    /* ---- table ---- */
+
+    // read cooling table (rows of log10 T and log10 rate, at least 2)
     void read_cooling_table(const std::string& path, CoolingTable& table) {
+
+        // open file
         std::ifstream file(path);
         if (!file) logging::stop_run("COOLING: cannot open the cooling table %s", path.c_str());
 
+        // read rows (skip empty lines and # comments)
         std::vector<double> temperature, rate;
         std::string         line;
         while (std::getline(file, line)) {
@@ -27,10 +33,12 @@ namespace astro {
                 rate.push_back(std::pow(10.0, log_L));
             }
         }
+
+        // stop run if fewer than 2 rows
         const int n = (int)temperature.size();
         if (n < 2) logging::stop_run("COOLING: the cooling table %s needs at least two rows", path.c_str());
 
-        // the slopes between the rows, and Y from the hottest row down
+        // store rows
         table.n_rows = n;
         table.temperature.grow_to_at_least(n);
         table.rate.grow_to_at_least(n);
@@ -40,9 +48,12 @@ namespace astro {
             table.temperature[k] = temperature[k];
             table.rate[k]        = rate[k];
         }
+
+        // slopes between the rows
         for (int k = 0; k < n - 1; k++)
             table.slope[k] = std::log(rate[k + 1] / rate[k]) / std::log(temperature[k + 1] / temperature[k]);
 
+        // Y of each row (0 at hottest row, summed up from there down)
         const double hottest_temperature = temperature[n - 1];
         const double hottest_rate        = rate[n - 1];
         table.scaled_time[n - 1]         = 0.0;
@@ -54,6 +65,8 @@ namespace astro {
                                                                : factor * std::log(ratio);
             table.scaled_time[k] = table.scaled_time[k + 1] + piece;
         }
+
+        // print table range
         logging::print("COOLING: loaded %d node table, T = [%g, %g] K", n, temperature[0], hottest_temperature);
     }
 

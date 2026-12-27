@@ -1,6 +1,8 @@
 #pragma once
 
-// The initial conditions in and the snapshots out, as HDF5 files that all ranks read and write together.
+//  IO module:
+//      - reads initial conditions and snapshots (HDF5 files, all ranks together)
+//      - writes snapshots and the profile file
 
 #include "astro/astro.h"
 #include "cells/cells.h"
@@ -12,31 +14,35 @@
 
 namespace io {
 
-    // reads the initial conditions into cells, an even share of the rows per rank; id = row in the file; collective
+    /* ---- read ---- */
+
+    // read initial conditions into cells (each rank an even share of rows)
     void read_initial_conditions(const char* path, cells::Cells& cells);
 
-    // ACOUSTIC_TEST: the same from the acoustic wave made in the code (acoustic_wave.h) instead of a file
+    // make acoustic wave in the code instead of reading a file (ACOUSTIC_TEST)
     void make_acoustic_wave(long cells_per_wave, long waves_per_side, cells::Cells& cells);
 
-    // makes the output directory if it is not there; collective
-    void prepare_output_directory(const std::string& directory);
-
-    // number of the last snapshot in the directory, -1 if there is none; collective
+    // get number of the last snapshot in directory (-1 if none)
     int last_snapshot_number(const std::string& directory);
 
-    // the time and the number of top steps of a snapshot
+    // stores time and top steps done of a snapshot
     struct SnapshotHeader {
         double time;
         int    step;
     };
 
-    // the time in the header of snapshot_<number>.hdf5; collective
+    // get time of a snapshot
     double snapshot_time(const std::string& directory, int number);
 
-    // reads snapshot_<number>.hdf5 into cells, with the ids, pressures and mesh velocities of the file; collective
+    // read a snapshot into cells (for a restart)
     SnapshotHeader read_snapshot(const std::string& directory, int number, cells::Cells& cells);
 
-    // writes snapshot_<number>.hdf5, one file for all ranks, each rank its cells as a block of rows; collective
+    /* ---- write ---- */
+
+    // make output directory if it is not there
+    void prepare_output_directory(const std::string& directory);
+
+    // write a snapshot (one file, each rank its cells as a block of rows)
     void write_snapshot(const std::string&             directory,
                         int                            number,
                         double                         time,
@@ -47,7 +53,7 @@ namespace io {
                         const ghosts::GhostPointers&   ghosts,
                         const timesteps::StepPointers& steps);
 
-    // writes the profile of the run so far, anew each time: seconds of every timer per rank and top step; collective
+    // write profile of the run so far (seconds of each timer per rank and top step)
     void write_profile(const std::string& directory, const std::string& name, const profile::Profile& profile);
 
 } // namespace io

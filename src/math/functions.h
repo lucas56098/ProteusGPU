@@ -1,13 +1,13 @@
 #pragma once
 
-// the math functions, bitwise equal on CPU and GPU, and the radius of a ball (included by math.h)
+//  Math module: implementation of the math functions and the radius of a ball
+//      - math functions give the same bits on CPU and GPU
+//      - ported from fdlibm as in FreeBSD's lib/msun (s_cbrt.c, e_log.c, e_exp.c, e_pow.c)
 
 #include <cfloat>
 #include <cmath>
 #include <cstdint>
 #include <cstring>
-
-// ported from fdlibm as in FreeBSD's lib/msun (s_cbrt.c, e_log.c, e_exp.c, e_pow.c), so CPU and GPU give the same bits
 
 // cube_root, natural_log:
 //   Copyright (C) 1993 by Sun Microsystems, Inc. All rights reserved.
@@ -23,36 +23,54 @@
 //   software is freely granted, provided that this notice
 //   is preserved.
 
+/* ---- helpers to read and write the bits of a double ---- */
+
 namespace fdlibm {
 
+    // get raw bits of x
     HD inline uint64_t bits_of(double x) {
         uint64_t bits;
         memcpy(&bits, &x, sizeof bits);
         return bits;
     }
+
+    // make double from raw bits
     HD inline double from_bits(uint64_t bits) {
         double x;
         memcpy(&x, &bits, sizeof x);
         return x;
     }
+
+    // get upper 32 bits (sign, exponent, top of mantissa)
     HD inline int32_t high_word(double x) {
         return (int32_t)(bits_of(x) >> 32);
     }
+
+    // get lower 32 bits (rest of mantissa)
     HD inline uint32_t low_word(double x) {
         return (uint32_t)bits_of(x);
     }
+
+    // make double from upper and lower 32 bits
     HD inline double from_words(uint32_t high, uint32_t low) {
         return from_bits(((uint64_t)high << 32) | low);
     }
+
+    // replace upper 32 bits of x
     HD inline double with_high_word(double x, uint32_t high) {
         return from_words(high, low_word(x));
     }
+
+    // replace lower 32 bits of x
     HD inline double with_low_word(double x, uint32_t low) {
         return from_words((uint32_t)high_word(x), low);
     }
 
 } // namespace fdlibm
 
+/* ---- math functions ---- */
+
+// calc cube root (s_cbrt.c)
 HD inline double cube_root(double x) {
     using namespace fdlibm;
     constexpr uint32_t B1 = 715094163; // (1023 - 1023/3 - 0.03306235651) 2^20
@@ -94,6 +112,7 @@ HD inline double cube_root(double x) {
     return t + t * r;
 }
 
+// calc natural logarithm (e_log.c)
 HD inline double natural_log(double x) {
     using namespace fdlibm;
     constexpr double ln2_hi = 6.93147180369123816490e-01;
@@ -151,6 +170,7 @@ HD inline double natural_log(double x) {
     return dk * ln2_hi - ((s * (f - R) - dk * ln2_lo) - f);
 }
 
+// calc e^x (e_exp.c)
 HD inline double exponential(double x) {
     using namespace fdlibm;
     constexpr double o_threshold = 7.09782712893383973096e+02;
@@ -208,6 +228,7 @@ HD inline double exponential(double x) {
     return y * twopk * twom1000;
 }
 
+// calc x^y (e_pow.c)
 HD inline double power(double x, double y) {
     using namespace fdlibm;
     constexpr double dp_h1 = 5.84962487220764160156e-01;
@@ -409,9 +430,13 @@ HD inline double power(double x, double y) {
     return s * z;
 }
 
+/* ---- radius of a ball ---- */
+
 constexpr double PI = 3.14159265358979323846;
 
+// calc radius of a ball with given volume (2D: disc with given area)
 HD inline double radius_of_ball(double volume) {
+
     if constexpr (config::dim == 2)
         return sqrt(volume / PI);
     else

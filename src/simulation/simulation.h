@@ -1,6 +1,7 @@
 #pragma once
 
-// Everything a run works on: init fills it, the loop of the integrator goes on with it.
+//  Simulation module:
+//      - stores everything a run works on (filled by setup, used by the loop of the integrator)
 
 #include "astro/astro.h"
 #include "cells/cells.h"
@@ -17,13 +18,16 @@
 
 namespace simulation {
 
-    // the next snapshot: its number and when it is due
+    // stores number and due time of the next snapshot
     struct Snapshots {
         int    number;
         double next_time;
     };
 
+    // stores the whole state of a run
     struct Simulation {
+
+        // parts of the run
         params::RunParameters         parameters;
         cells::Cells                  cells;
         astro::Sources                sources;
@@ -32,22 +36,26 @@ namespace simulation {
         domain::Domain                domain;
         ghosts::Ghosts                ghosts;
         mesh::Mesh                    mesh;
-        timesteps::TopStep            top;
-        timesteps::Sync               sync{};
-        Snapshots                     snapshots{};
-        long long                     fluxes         = 0; // of this rank in the top step so far, for the log
-        long long                     limited_fluxes = 0; // of these, cut by the flux limiter
-        int                           flux_passes    = 0; // halves of fluxes in the top step so far
-        int                           redone_passes  = 0; // of these, done again with the limiter
-        long long first_half_too_much = 0; // cells of this rank that the first half of the fluxes would empty too much
-        long long floored_cells       = 0; // with a negative thermal energy set to zero, in the top step so far
-        double    floor_energy        = 0.0; // the energy that added
 
-        int         step       = 0; // top steps done so far
-        double      start_time = 0.0; // of this run, also after a restart
-        std::string profile; // file name of the profile
+        // time stepping
+        timesteps::TopStep top;
+        timesteps::Sync    sync{};
+        Snapshots          snapshots{};
 
-        std::chrono::steady_clock::time_point start_of_run;
+        // counters for the log (this rank, top step so far)
+        long long fluxes              = 0;   // fluxes
+        long long limited_fluxes      = 0;   // fluxes reduced by the limiter
+        int       flux_passes         = 0;   // halves of fluxes
+        int       redone_passes       = 0;   // halves of fluxes redone with the limiter
+        long long first_half_too_much = 0;   // cells that would lose too much mass in the 1st half
+        long long floored_cells       = 0;   // cells with neg thermal energy set to zero
+        double    floor_energy        = 0.0; // energy added by that
+
+        // run info
+        int                                   step       = 0;   // top steps done so far
+        double                                start_time = 0.0; // start time of this run (also after a restart)
+        std::string                           profile;          // file name of the profile
+        std::chrono::steady_clock::time_point start_of_run;     // wall clock time at start of the run
     };
 
 } // namespace simulation

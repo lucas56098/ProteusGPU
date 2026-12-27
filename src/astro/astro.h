@@ -1,6 +1,10 @@
 #pragma once
 
-// The astrophysical source terms, in two halves around the hydro.
+//  Astro module:
+//      - applies sources in two halves around the hydro: static gravity, cooling, stars, AGN, limiters
+//      - fires the AGN when there is cold gas near the centre
+//      - shortens CFL steps near the AGN
+//      - converts the parameters of the [astro] section into code units
 
 #include "astro/agn.h"
 #include "astro/cooling.h"
@@ -14,52 +18,74 @@
 
 namespace astro {
 
-    struct SourcePointers;
+    /* ---- sources ---- */
 
+    // stores sources in code units (for kernels)
+    struct SourcePointers {
+        gravity_static::Field gravity;
+        Cooling               cooling;
+        Stars                 stars;
+        Agn                   agn;
+        Limiters              limiters;
+        double                accretion_rate; // of the black hole, while it fires
+        double                power;          // of the AGN
+    };
+
+    // stores sources and state of the AGN
     class Sources {
       public:
-        // the sources of the switches turned on, in code units
+        /* ---- set up ---- */
+
+        // set static gravity (applied with the other sources)
+        void set_gravity(const gravity_static::Field& field) { gravity = field; }
+
+        // convert sources of the switches turned on into code units
         void set_up(const Parameters& parameters);
 
-        // START, before the CFL steps: the cold gas near the centre, whether the AGN fires or switched on; collective
+        /* ---- AGN ---- */
+
+        // find cold gas near the centre, check if AGN fires or switched on (at START, before CFL steps)
         void prepare(const timesteps::Sync&        sync,
                      const Vec*                    position,
                      const gas::PrimitivePointers& state,
                      const mesh::MeshPointers&     mesh);
 
-        // while the AGN fires: shorter CFL steps for the cells of the list in its heated sphere and jets
+        // shorten CFL steps of the cells in heated sphere and jets (while AGN fires)
         void shorten_cfl_steps_near_the_agn(const mesh::CellList&         cells,
                                             const Vec*                    position,
                                             const gas::PrimitivePointers& state,
                                             const Vec*                    mesh_velocity,
                                             const mesh::MeshPointers&     mesh,
                                             double                        cfl_fraction,
-                                            double*                       cfl_step) const;
+                                            double*                       cfl_step) const; // in and out
 
-        // whether the AGN switched on at the last START, inside a top step
+        // check if AGN switched on at last START (inside a top step)
         bool agn_switched_on() const;
 
-        // the static gravity (i.e. potential), which the kernels below apply with the other sources
-        void set_gravity(const gravity_static::Field& field) { gravity = field; }
+        /* ---- apply sources ---- */
 
-        // first half of the step, before the hydro: the static gravity, then cooling, the stars and the AGN
+        // apply 1st half before the hydro: static gravity, cooling, stars, AGN
         void apply_first_half(const timesteps::SourceTimes& time,
                               const mesh::CellList&         active,
                               const Vec*                    position,
                               const gas::PrimitivePointers& state) const;
 
-        // second half, after the hydro: the same in the reverse order, then the limiters
+        // apply 2nd half after the hydro: same in reverse order, then limiters
         void apply_second_half(const timesteps::SourceTimes& time,
                                const mesh::CellList&         active,
                                const Vec*                    position,
                                const gas::PrimitivePointers& state) const;
 
-        SourcePointers pointers() const;
+        /* ---- info ---- */
 
-        // specific internal energy no cell goes below: that of the temperature floor with COOLING, else 0
+        // get lowest specific energy (temp floor with COOLING, else 0)
         double lowest_specific_energy() const;
 
+        // get sources for kernels
+        SourcePointers pointers() const;
+
       private:
+        // sources
         CodeUnits             units;
         gravity_static::Field gravity;
         CoolingTable          cooling_table;
@@ -68,21 +94,11 @@ namespace astro {
         Agn                   agn;
         Limiters              limiters;
 
+        // cold gas and state of the AGN
         device::Array<double> cold_mass{"astro: cold mass of every cell", 0};
         double                cold_mass_near_the_centre = 0.0;
         bool                  agn_fired                 = false;
         bool                  agn_switched              = false;
-    };
-
-    // the sources in code units, as kernels read them
-    struct SourcePointers {
-        gravity_static::Field gravity;
-        Cooling               cooling;
-        Stars                 stars;
-        Agn                   agn;
-        Limiters              limiters;
-        double                accretion_rate; // of the black hole, while it fires
-        double                power;
     };
 
 } // namespace astro

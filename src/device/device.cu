@@ -1,4 +1,4 @@
-// implements the functions of device that are no templates (device.h)
+//  Device module: implementation of device.h (functions that are no templates)
 
 #include "device/device.h"
 
@@ -19,11 +19,13 @@
 
 namespace device {
 
+    /* ---- constants and helpers ---- */
+
     namespace {
 
-        constexpr double BYTES_PER_GB = 1e9;
+        constexpr double BYTES_PER_GB = 1e9;   // bytes per GB
 
-        // memory of this rank; on the GPU also the pool of temporary memory
+        // stores memory use of this rank (on the GPU also the pool of temp memory)
         struct Memory {
             long limit_in_bytes  = LONG_MAX;
             long in_use_in_bytes = 0;
@@ -34,6 +36,7 @@ namespace device {
         };
         Memory memory;
 
+        // helpers (defined at end of file)
         void warn_if_limit_above(double bytes_of_rank, const char* what);
         void count_new_bytes(const char* name, long bytes);
         long bytes_held();
@@ -43,13 +46,13 @@ namespace device {
                                      const mpi::Blocks& in,
                                      int                item_bytes);
 #ifdef CUDA
-        // MPI sends from and receives into these, not into array memory: GPUDirect RDMA and the registration cache of
-        // the network work on plain device memory (GPU_AWARE_MPI) or pinned host memory, not on managed memory. They
-        // only grow, and keep their place, so the network registers them once
+        // stores a staging buffer for MPI (the network needs plain device or pinned memory, not managed memory)
         struct StagingBuffer {
             void* memory = nullptr;
             long  bytes  = 0;
         };
+
+        // staging buffers (only grow and keep their place, so the network registers them once)
         StagingBuffer staging_to_send;
         StagingBuffer staging_received;
         void* staging(StagingBuffer& buffer, long bytes);
@@ -57,20 +60,27 @@ namespace device {
 
     } // namespace
 
+    /* ---- setup ---- */
+
+    // pick GPU and set memory limit (this rank)
     void init(int node_rank, int ranks_on_node, double memory_limit_in_gb) {
+
+        // memory limit
         memory.limit_in_bytes = (long)(memory_limit_in_gb * BYTES_PER_GB);
+
 #ifdef CUDA
+        // count GPUs of the node
         int n_gpus = 0;
         stop_on_cuda_error(cudaGetDeviceCount(&n_gpus), "counting the GPUs of the node");
         if (n_gpus == 0) logging::stop_run("DEVICE: no GPU on this node");
 
-        // with all GPUs of the node visible the node rank picks one; the scheduler may also show each rank only its own
+        // pick GPU by node rank (the scheduler may also show each rank only its own)
         const int gpu = node_rank % n_gpus;
         stop_on_cuda_error(cudaSetDevice(gpu), "choosing the GPU");
         cudaDeviceProp properties;
         stop_on_cuda_error(cudaGetDeviceProperties(&properties, gpu), "reading the GPU properties");
 
-        // the PCI address tells the physical GPUs apart, however many of them a rank sees
+        // count ranks per GPU and GPUs used (the PCI address tells physical GPUs apart)
         const long long address =
             ((long long)properties.pciDomainID << 16) | (properties.pciBusID << 8) | properties.pciDeviceID;
         std::vector<long long> address_of_node_rank = mpi::gather_on_node(address);
@@ -78,6 +88,8 @@ namespace device {
         std::sort(address_of_node_rank.begin(), address_of_node_rank.end());
         const int gpus_used =
             (int)(std::unique(address_of_node_rank.begin(), address_of_node_rank.end()) - address_of_node_rank.begin());
+
+        // log GPUs, warn if the limit is above the GPU memory of this rank
         logging::print("BEGRUN: GPUs used per node = %d (%d ranks/node, %d GPUs visible to a rank)",
                        gpus_used,
                        ranks_on_node,
@@ -94,39 +106,57 @@ namespace device {
                                       ranks_on_gpu);
         warn_if_limit_above((double)properties.totalGlobalMem / ranks_on_gpu, "its share of the GPU memory");
 
-        // freed temporary memory stays in the pool up to the limit, so the next temporary can reuse it
+        // keep freed temp memory in the pool up to the limit (so the next temp memory can reuse it)
         stop_on_cuda_error(cudaDeviceGetDefaultMemPool(&memory.pool, gpu), "finding the memory pool of the GPU");
         uint64_t kept = (uint64_t)memory.limit_in_bytes;
         stop_on_cuda_error(cudaMemPoolSetAttribute(memory.pool, cudaMemPoolAttrReleaseThreshold, &kept),
                            "keeping temporary memory in the pool");
 #else
+        // warn if the limit is above the RAM of this rank
         (void)node_rank;
         const double node_ram = (double)sysconf(_SC_PHYS_PAGES) * (double)sysconf(_SC_PAGE_SIZE);
         warn_if_limit_above(node_ram / ranks_on_node, "its share of the node RAM");
 #endif
     }
 
+    // get number of OpenMP threads
+    int n_threads() {
+
+#ifdef USE_OPENMP
+        return omp_get_max_threads();
+#else
+        return 1;
+#endif
+    }
+
+    /* ---- memory ---- */
+
+    // allocate memory (stops the run above the memory limit)
     void* allocate_bytes(const char* name, long bytes) {
+
+        // count bytes
         if (bytes <= 0) return nullptr;
         count_new_bytes(name, bytes);
 
         void* memory_of_array = nullptr;
 #ifdef CUDA
+        // GPU: managed memory that prefers to stay on the GPU (the CPU reads it from there)
         stop_on_cuda_error(cudaMallocManaged(&memory_of_array, bytes), name);
-
-        // the array prefers to stay on the GPU; the CPU reads it from there
         cudaMemLocation gpu = {};
         gpu.type            = cudaMemLocationTypeDevice;
         stop_on_cuda_error(cudaGetDevice(&gpu.id), "finding the GPU");
         stop_on_cuda_error(cudaMemAdvise(memory_of_array, bytes, cudaMemAdviseSetPreferredLocation, gpu), name);
 #else
+        // CPU: plain memory
         memory_of_array = std::malloc(bytes);
         if (memory_of_array == nullptr) logging::stop_run("DEVICE: no memory left for array %s", name);
 #endif
         return memory_of_array;
     }
 
+    // free memory
     void free_bytes(void* memory_of_array, long bytes) {
+
         if (memory_of_array == nullptr) return;
 #ifdef CUDA
         stop_on_cuda_error(cudaFree(memory_of_array), "freeing an array");
@@ -136,7 +166,9 @@ namespace device {
         memory.in_use_in_bytes -= bytes;
     }
 
+    // copy memory (CPU or GPU)
     void copy_bytes(void* to, const void* from, long bytes) {
+
         if (bytes <= 0) return;
 #ifdef CUDA
         const timers::Scope timer("GPU", timers::Type::gpu);
@@ -146,23 +178,18 @@ namespace device {
 #endif
     }
 
-    int n_threads() {
-#ifdef USE_OPENMP
-        return omp_get_max_threads();
-#else
-        return 1;
-#endif
-    }
-
+    // get peak memory of this rank
     long peak_memory_in_bytes() {
         return memory.peak_in_bytes;
     }
 
+    // print max CPU and GPU memory used
     void print_max_memory_usage() {
+
         constexpr double MIB = 1024.0 * 1024.0;
         const char*      tag = mpi::nranks() > 1 ? " (rank 0)" : "";
 
-        // ru_maxrss is in KB on Linux
+        // CPU (ru_maxrss is in KB on Linux)
         struct rusage usage;
         getrusage(RUSAGE_SELF, &usage);
         const double node_ram = (double)sysconf(_SC_PHYS_PAGES) * (double)sysconf(_SC_PAGE_SIZE);
@@ -170,6 +197,8 @@ namespace device {
                        tag,
                        (double)usage.ru_maxrss * 1024.0 / MIB,
                        node_ram / MIB);
+
+        // GPU
 #ifdef CUDA
         size_t free_bytes = 0, total_bytes = 0;
         stop_on_cuda_error(cudaMemGetInfo(&free_bytes, &total_bytes), "reading the GPU memory");
@@ -180,13 +209,16 @@ namespace device {
 #endif
     }
 
-    // through the staging buffers on the GPU; the block of this rank is copied last, as the items received are copied
-    // back over the whole of receive
+    /* ---- items for MPI ---- */
+
+    // send and receive items (mpi::exchange_items for array memory, own block is copied)
     void exchange_items(const void*        send,
                         const mpi::Blocks& out,
                         void*              receive,
                         const mpi::Blocks& in,
                         int                item_bytes) {
+
+        // GPU with several ranks: through the staging buffers (own block last, as receive is overwritten)
 #ifdef CUDA
         if (mpi::nranks() > 1) {
             const long send_bytes    = (long)out.total * item_bytes;
@@ -204,13 +236,17 @@ namespace device {
             return;
         }
 #endif
+
+        // else: copy own block, exchange the rest
         copy_block_of_this_rank(send, out, receive, in, item_bytes);
         mpi::exchange_items(send, out, receive, in, item_bytes);
     }
 
-    // what the loops use (declared in loops.h)
+    /* ---- helpers of the loops (declared in loops.h) ---- */
 
+    // wait for the GPU (stops run if its work failed)
     void wait_for_gpu(const char* what) {
+
 #ifdef CUDA
         stop_on_cuda_error(cudaGetLastError(), what);
         stop_on_cuda_error(cudaDeviceSynchronize(), what);
@@ -219,8 +255,9 @@ namespace device {
 #endif
     }
 
-    // on the GPU from CUDA's pool, which is fast; there the whole pool counts, not each temporary
+    // allocate temp memory for one loop (on the GPU from CUDA's fast pool, where the whole pool counts)
     void* allocate_temporary(long bytes) {
+
         void* temporary = nullptr;
 #ifdef CUDA
         stop_on_cuda_error(cudaMallocAsync(&temporary, bytes, 0), "allocating temporary memory");
@@ -233,8 +270,9 @@ namespace device {
         return temporary;
     }
 
-    // on the GPU back to the pool, where it still counts
+    // free temp memory (on the GPU back into the pool, where it still counts)
     void free_temporary(void* temporary, long bytes) {
+
 #ifdef CUDA
         (void)bytes;
         stop_on_cuda_error(cudaFreeAsync(temporary, 0), "freeing temporary memory");
@@ -244,15 +282,20 @@ namespace device {
 #endif
     }
 
+    // stop run on a CUDA error
 #ifdef CUDA
     void stop_on_cuda_error(cudaError_t result, const char* what) {
         if (result != cudaSuccess) logging::stop_run("DEVICE: CUDA error at %s: %s", what, cudaGetErrorString(result));
     }
 #endif
 
+    /* ---- helpers ---- */
+
     namespace {
 
+        // warn if the memory limit is above the memory this rank has
         void warn_if_limit_above(double bytes_of_rank, const char* what) {
+
             if (memory.limit_in_bytes > bytes_of_rank) {
                 logging::print_from_this_rank(
                     "BEGRUN: Warning! rank %d: the memory limit of %.3f GB is more than %s, %.3f GB",
@@ -263,29 +306,36 @@ namespace device {
             }
         }
 
-        // counts new bytes and the peak; stops the run above the memory limit
+        // count new bytes and the peak (stops the run above the memory limit)
         void count_new_bytes(const char* name, long bytes) {
+
             long held = bytes_held() + bytes;
+
+            // above limit: the pool first gives back what it keeps (GPU)
 #ifdef CUDA
-            // first the pool gives back what it keeps
             if (held > memory.limit_in_bytes) {
                 stop_on_cuda_error(cudaDeviceSynchronize(), "waiting for the GPU before the pool gives back memory");
                 stop_on_cuda_error(cudaMemPoolTrimTo(memory.pool, 0), "giving back the memory the pool keeps");
                 held = bytes_held() + bytes;
             }
 #endif
+
+            // still above limit: stop run
             if (held > memory.limit_in_bytes) {
                 logging::stop_run("DEVICE: %s takes this rank to %.3f GB, above its limit of %.3f GB",
                                   name,
                                   held / BYTES_PER_GB,
                                   memory.limit_in_bytes / BYTES_PER_GB);
             }
+
+            // count bytes and peak
             memory.in_use_in_bytes += bytes;
             if (held > memory.peak_in_bytes) memory.peak_in_bytes = held;
         }
 
-        // memory this rank holds; on the GPU everything in the pool too
+        // get memory this rank holds (on the GPU incl. the pool)
         long bytes_held() {
+
 #ifdef CUDA
             uint64_t in_pool = 0;
             stop_on_cuda_error(cudaMemPoolGetAttribute(memory.pool, cudaMemPoolAttrReservedMemCurrent, &in_pool),
@@ -296,19 +346,22 @@ namespace device {
 #endif
         }
 
-        // periodic copies of a rank's own cells are the only blocks a rank has with itself
+        // copy own block (periodic copies of own cells are the only blocks a rank has with itself)
         void copy_block_of_this_rank(const void*        send,
                                      const mpi::Blocks& out,
                                      void*              receive,
                                      const mpi::Blocks& in,
                                      int                item_bytes) {
-            const int  here   = mpi::rank();
-            const auto in_out = std::lower_bound(out.ranks.begin(), out.ranks.end(), here);
-            const auto in_in  = std::lower_bound(in.ranks.begin(), in.ranks.end(), here);
+
+            // find own block in out and in
+            const int  this_rank = mpi::rank();
+            const auto in_out    = std::lower_bound(out.ranks.begin(), out.ranks.end(), this_rank);
+            const auto in_in     = std::lower_bound(in.ranks.begin(), in.ranks.end(), this_rank);
             const bool in_both =
-                in_out != out.ranks.end() && *in_out == here && in_in != in.ranks.end() && *in_in == here;
+                in_out != out.ranks.end() && *in_out == this_rank && in_in != in.ranks.end() && *in_in == this_rank;
             if (!in_both) return;
 
+            // copy it
             const long from = out.first[in_out - out.ranks.begin()];
             const long to   = in.first[in_in - in.ranks.begin()];
             copy_bytes(static_cast<char*>(receive) + to * item_bytes,
@@ -316,10 +369,10 @@ namespace device {
                        (long)out.counts[in_out - out.ranks.begin()] * item_bytes);
         }
 
+        // get staging buffer of at least bytes (25% extra when it grows; device memory with GPU_AWARE_MPI, else pinned)
 #ifdef CUDA
-        // a quarter more than asked when it grows, so it rarely grows again; plain device memory with GPU_AWARE_MPI,
-        // else pinned host memory
         void* staging(StagingBuffer& buffer, long bytes) {
+
             if (bytes <= buffer.bytes) return buffer.memory;
             const long size = bytes + bytes / 4;
 #ifdef GPU_AWARE_MPI

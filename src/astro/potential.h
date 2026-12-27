@@ -1,8 +1,8 @@
 #pragma once
 
-// The static gravitational potentials: an NFW halo, a Hernquist galaxy and a softened black hole,
-// all at the middle of the box. gravity_static holds the fields, and ASTRO_PHYSICS turns
-// their parameters into code units and applies them with its other sources.
+//  Astro module: static potentials (fields are in gravity_static)
+//      - converts parameters of NFW halo, Hernquist galaxy and black hole into code units
+//      - kicks gas with the static gravity
 
 #include "astro/gas_of_cell.h"
 #include "astro/parameters.h"
@@ -12,18 +12,23 @@
 
 namespace astro {
 
-    // the velocity gets the static gravity over the time; the internal energy is constant, so the total energy changes
-    // by the kinetic energy
+    // kick gas with static gravity over time (internal energy stays)
     HD inline void pull(const gravity_static::Field& field, const Vec& position, double time, CellGas& gas) {
+
+        // kick velocity
         const double kinetic_before = 0.5 * gas.density * norm2(gas.velocity);
         gravity_static::kick(field, position, time, gas.velocity);
+
+        // change total energy by change of kinetic energy
         gas.energy += 0.5 * gas.density * norm2(gas.velocity) - kinetic_before;
     }
 
-    // the constants of the potentials that are enabled
+    // convert parameters of the potentials turned on into code units
     inline void static_potentials_in_code_units(const Parameters&           parameters,
                                                 const CodeUnits&            units,
-                                                gravity_static::Parameters& gravity) {
+                                                gravity_static::Parameters& gravity) { // out
+
+        // NFW halo
         const double G = units.gravitational_constant;
         if constexpr (config::gravity_static_nfw) {
             const double M     = from_solar_masses(parameters.halo_mass_in_solar_masses, units);
@@ -34,10 +39,14 @@ namespace astro {
             gravity.halo_scale_radius = std::cbrt(M / (4.0 * M_PI * rho_s * mc));
             gravity.halo_strength     = G * M / mc;
         }
+
+        // Hernquist galaxy
         if constexpr (config::gravity_static_hernquist) {
             gravity.galaxy_gm     = G * from_solar_masses(parameters.galaxy_mass_in_solar_masses, units);
             gravity.galaxy_radius = from_kpc(parameters.galaxy_radius_in_kpc, units);
         }
+
+        // softened black hole
         if constexpr (config::gravity_static_smbh) {
             const double softening    = from_kpc(parameters.black_hole_softening_in_kpc, units);
             gravity.black_hole_gm     = G * from_solar_masses(parameters.black_hole_mass_in_solar_masses, units);

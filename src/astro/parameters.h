@@ -1,6 +1,6 @@
 #pragma once
 
-// The parameters of the astrophysical sources as the [astro] section of the config file gives them.
+//  Astro module: parameters of the [astro] section
 
 #include "astro/units.h"
 
@@ -8,7 +8,7 @@
 
 namespace astro {
 
-    // the parameters of the switches turned on; params reads only those
+    // stores parameters of the switches turned on (params reads only those)
     struct Parameters {
         Units units;
 
@@ -22,7 +22,7 @@ namespace astro {
         double black_hole_softening_in_kpc     = 0.0; // smbh_softening
 
         // cooling
-        std::string cooling_table; // cooling_table: rows of log10 temperature in K and log10 rate in erg cm^3 / s
+        std::string cooling_table; // cooling_table (rows: log10 T in K, log10 rate in erg cm^3 / s)
         double      temperature_floor_in_k = 0.0; // T_floor
 
         // stars
@@ -34,7 +34,7 @@ namespace astro {
         double star_formation_temperature_in_k        = 0.0; // T_SF
         double star_formation_radius_in_kpc           = 0.0; // R_SF
 
-        // the black hole; the accretion radius is also the inner radius of the star formation
+        // black hole (accretion radius is also inner radius of star formation)
         double accretion_radius_in_kpc         = 0.0; // R_acc
         double cold_temperature_in_k           = 0.0; // T_cold_acc
         double accretion_time_in_myr           = 0.0; // t_acc

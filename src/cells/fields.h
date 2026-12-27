@@ -1,11 +1,12 @@
 #pragma once
 
-// the one list of the fields of cells.h (included by cells.h)
+//  Cells module: list of all fields
 
 namespace cells {
 
-    // every field of Cells once; a field missing here would not move with its cell
+    // call function on all fields (a missing field would not move with its cell)
     template <typename Function> void for_each_field(Cells& cells, Function function) {
+
         function(cells.id);
         if constexpr (!GHOST_CELLS_HOLD_POSITIONS) function(cells.position);
         for_each_seed_field(cells, function);
@@ -19,21 +20,24 @@ namespace cells {
         for_each_step_field(cells, function);
     }
 
-    // the fields a neighbour on another rank reads before the gradients
+    // call function on primvars
     template <typename Function> void for_each_primitive_field(Cells& cells, Function function) {
+
         function(cells.density);
         function(cells.velocity);
         function(cells.pressure);
     }
 
-    // the fields of the seed that a neighbour on another rank follows; none on a mesh at rest
+    // call function on seed fields (moving mesh only)
     template <typename Function> void for_each_seed_field(Cells& cells, Function function) {
+
         if constexpr (GHOST_CELLS_HOLD_POSITIONS) function(cells.position);
         if constexpr (config::moving_mesh) function(cells.mesh_velocity);
     }
 
-    // the fields a neighbour on another rank reads before the fluxes
+    // call function on gradient fields
     template <typename Function> void for_each_gradient_field(Cells& cells, Function function) {
+
         function(cells.density_gradient);
         for (int d = 0; d < config::dim; d++)
             function(cells.velocity_gradient[d]);
@@ -42,7 +46,7 @@ namespace cells {
         function(cells.step_mass);
     }
 
-    // the fields a neighbour on another rank reads for the shares of the faces and for the bins; none with one bin
+    // call function on step fields (individual timesteps only)
     template <typename Function> void for_each_step_field(Cells& cells, Function function) {
         timesteps::for_each_field(cells.steps, function);
     }

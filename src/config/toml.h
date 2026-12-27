@@ -1,8 +1,9 @@
 #pragma once
 
-// A config file in the subset of TOML that src/config/config_options.py reads too: [section] headers, also dotted,
-// key = value with bare keys, and as values true and false, numbers, "strings" with the escapes \" and \\, and
-// one-line arrays of these. Anything else is an error, so that every config file stays valid TOML.
+//  Config module: reader of config files (subset of TOML, same as config_options.py)
+//      - [section] headers (also dotted), key = value with bare keys
+//      - values: true/false, numbers, "strings" (escapes \" and \\), one-line arrays of these
+//      - anything else is an error (so every config file stays valid TOML)
 
 #include <map>
 #include <string>
@@ -10,31 +11,34 @@
 
 namespace config::toml {
 
+    // stores a value of the config file
     struct Value {
+
+        // kind of value
         enum class Kind { boolean, integer, floating, string, array };
 
         Kind               kind = Kind::boolean;
-        std::string        text; // as written for true, false and numbers; the contents of a string
+        std::string        text; // as written (for a string: its contents)
         bool               boolean = false;
-        double             number  = 0.0; // of an integer or a floating
-        std::vector<Value> items; // of an array
-        int                line = 0;
+        double             number  = 0.0; // value of a number
+        std::vector<Value> items; // items of an array
+        int                line = 0; // line in the file
 
+        // check if value is a number
         bool is_number() const { return kind == Kind::integer || kind == Kind::floating; }
     };
 
+    // keys of a section, sections of a file
     using Section  = std::map<std::string, Value>;
     using Document = std::map<std::string, Section>;
 
-    // the sections of text into document; returns "" for a config file, otherwise "line <n>: <what is wrong>"
+    // parse text into document (returns "" or "line <n>: <error>")
     std::string parse(const std::string& text, Document& document);
 
-    // the compile-time sections: [build] and [options], and those whose names start with "build." or "options."
+    // check if a section is compile-time ([build], [options] and their dotted sections)
     bool is_compile_time(const std::string& section);
 
-    // the compile-time options of one table, "build" or "options" (with its dotted sections), as config_options.py
-    // turns them into macros, sorted, apart by spaces: a key in capitals if true, KEY=number for a number, nothing if
-    // false
+    // get compile-time options of a table as macros, like config_options.py (sorted: KEY if true, KEY=number)
     std::string compile_time_options(const Document& document, const std::string& table);
 
 } // namespace config::toml
