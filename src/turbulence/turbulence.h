@@ -116,6 +116,21 @@ namespace turbulence {
     // a normal deviate of unit variance, a hash of its seed, OU step and index; the same on every rank and machine
     double normal_deviate(uint64_t seed, uint64_t step, uint64_t index);
 
+    // the shortest top step, in OU steps, whose change by the other sources gives their rate: over a shorter one (e.g.
+    // a sliver left before time_end) that change is rounding noise, which divided by the length gives a wrong rate
+    constexpr double SHORTEST_TOP_STEP_FOR_RATE = 1e-3;
+
+    // the rate per mass and time at which the other sources changed the thermal energy by by_others over a top step,
+    // or rate_before when the top step is too short to give it
+    inline double rate_of_others_over(double by_others,
+                                      double mass,
+                                      double top_step_length,
+                                      double ou_step_length,
+                                      double rate_before) {
+        if (top_step_length < SHORTEST_TOP_STEP_FOR_RATE * ou_step_length) return rate_before;
+        return by_others / (mass * top_step_length);
+    }
+
     // the modes and their OU process, on the CPU of every rank
     class Driving {
       public:

@@ -624,9 +624,10 @@ namespace turbulence {
                 now.heat);
         } else if constexpr (config::turbulence_thermal_balance) {
             // with individual timesteps a heating rate over the next top step, for the difference less the change the
-            // other sources made in this one
-            const double by_others      = thermal_energy - now.thermal_energy_at_start - heat;
-            now.rate_of_others          = by_others / (mass * top_step_length);
+            // other sources made in this one (the rate before after a top step too short to give one)
+            const double by_others = thermal_energy - now.thermal_energy_at_start - heat;
+            now.rate_of_others =
+                rate_of_others_over(by_others, mass, top_step_length, driving.length_of_a_step(), now.rate_of_others);
             now.leftover                = difference / mass;
             now.thermal_energy_at_start = thermal_energy;
             logging::print(

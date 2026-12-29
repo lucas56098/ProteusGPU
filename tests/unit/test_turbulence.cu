@@ -310,6 +310,25 @@ TEST_CASE("turbulence: the rms of the field does not depend on the solenoidal we
     }
 }
 
+TEST_CASE("turbulence: the rate of the other sources, and the rate before over a top step too short") {
+    const double ou_step = 2.28467e-4, mass = 1.0e4, rate_before = -1.5e6;
+    const double shortest = turbulence::SHORTEST_TOP_STEP_FOR_RATE * ou_step;
+
+    // a top step of an OU step, or as short as allowed: the change over its length
+    for (double length : {ou_step, 0.05 * ou_step, shortest}) {
+        const double by_others = rate_before * mass * length * 1.1;
+        CAPTURE(length);
+        CHECK(turbulence::rate_of_others_over(by_others, mass, length, ou_step, rate_before) ==
+              doctest::Approx(1.1 * rate_before).epsilon(1e-14));
+    }
+
+    // a sliver before time_end, with rounding noise for the change: the rate before, not noise over 1.6e-16
+    for (double length : {1.6e-16, 0.0, std::nextafter(shortest, 0.0)}) {
+        CAPTURE(length);
+        CHECK(turbulence::rate_of_others_over(0.13, mass, length, ou_step, rate_before) == rate_before);
+    }
+}
+
 TEST_CASE("turbulence: the pattern of a time is exact at the starts of the patterns") {
     for (double velocity : {0.5, 0.7, 0.3, 42.78}) {
         for (long steps_per_turnover : {50L, 10L, 7L}) {
