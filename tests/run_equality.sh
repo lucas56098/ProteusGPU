@@ -130,7 +130,10 @@ for case_folder in "$CASES"/*/; do
         fi
 
         launch=()
-        [ "$n_ranks" -gt 0 ] && launch=(mpirun --oversubscribe -x OMP_NUM_THREADS -np "$n_ranks")
+        # the ranks and their threads may be more than the cores (7 ranks of 2 threads on 4 cores): a rank or thread
+        # that waits gives up its core instead of spinning on it, else the runs take 100x longer (e.g. on github runner)
+        [ "$n_ranks" -gt 0 ] && launch=(env OMP_WAIT_POLICY=passive mpirun --oversubscribe --mca mpi_yield_when_idle 1
+            -x OMP_NUM_THREADS -x OMP_WAIT_POLICY -np "$n_ranks")
         if ! exe="$(executable "$CASE_DIM" "$build")"; then
             problem="the build, see the build logs in $WORK"
             details="$WORK/build_$(build_name "$CASE_DIM" "$build").log"
