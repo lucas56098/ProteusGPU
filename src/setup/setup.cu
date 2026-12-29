@@ -277,7 +277,7 @@ namespace setup {
                            driving.velocity * code.base.velocity_in_cm_per_s / astro::KM_IN_CM,
                            turnover * code.time_in_s / (1.0e6 * astro::YEAR_IN_S));
         }
-        
+
         // calc reference radius for regularization by volume (from vol_ref_cell_size, else of the mean cell)
         double reference_radius_of(const params::RunParameters& parameters, const cells::Cells& cells) {
 

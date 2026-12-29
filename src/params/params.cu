@@ -184,7 +184,7 @@ namespace params {
                                        "the half width of the uniform part around the centre, 0.5 for no buffer");
         }
 
-        // read [turbulence], in code units, wave numbers in units of 2 pi / L; the wave numbers have defaults, 
+        // read [turbulence], in code units, wave numbers in units of 2 pi / L; the wave numbers have defaults,
         // and k_driv lies between k_min and k_max
         void read_turbulence_parameters(Section section, turbulence::Parameters& turbulence) {
             constexpr double MOST_WAVE_NUMBER = 32.0;

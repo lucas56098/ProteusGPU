@@ -4,6 +4,7 @@
 #   make           the executable
 #   make test      builds and runs the test program of every module
 #   make check     checks the includes against the module table, and the format of every file
+#   make format    formats every file with clang-format
 #   make clean     removes the build folder and the executable
 #
 # CONFIG, BUILD_DIR and EXEC can be set on the command line, e.g. make CONFIG=setups/sod/config.toml. Without CONFIG,
@@ -18,8 +19,8 @@ MAKEFLAGS += -j
 # the compile-time options from the [build] and [options] sections of config.toml, as macros e.g. "DIM=2 USE_OPENMP".
 # config_options.py writes them into config_options.h in the build folder (updated only when these options change)
 OPTIONS_HEADER := $(BUILD_DIR)/config_options.h
-# every goal but clean and check compiles, and needs the options and the SYSTYPE
-BUILDS := $(if $(MAKECMDGOALS),$(filter-out clean check,$(MAKECMDGOALS)),all)
+# every goal but clean, check and format compiles, and needs the options and the SYSTYPE
+BUILDS := $(if $(MAKECMDGOALS),$(filter-out clean check format,$(MAKECMDGOALS)),all)
 ifneq ($(BUILDS),)
     # a failure shows as the word CONFIG_FAILED, not .SHELLSTATUS, which make before 4.2 (macOS: 3.81) does not have
     SWITCHES := $(shell python3 src/config/config_options.py $(CONFIG) $(BUILD_DIR) || echo CONFIG_FAILED)
@@ -235,7 +236,7 @@ FORMATTED    := $(filter-out tests/unit/doctest.h,$(shell find src tests -name '
 # targets
 # ==========================================================
 
-.PHONY: all test check clean FORCE
+.PHONY: all test check format clean FORCE
 
 all: $(EXEC)
 
@@ -262,6 +263,17 @@ check:
 	@version=$$(sed -n 's/.*VERSION = "\(.*\)";/\1/p' src/setup/setup.h); \
 	grep -q "badge/version-$$version-" README.md || \
 	{ echo "version check: the README badge does not show $$version of src/setup/setup.h"; exit 1; };
+
+format:
+	$(CLANG_FORMAT) -i $(FORMATTED)
+
+# the format-check pre-commit hook in .githooks, set once per clone
+ifneq ($(shell git rev-parse --is-inside-work-tree 2>/dev/null),)
+    ifeq ($(shell git config --get core.hooksPath),)
+        $(shell git config core.hooksPath .githooks)
+        $(info git: set core.hooksPath to .githooks, its pre-commit hook checks the format of staged files)
+    endif
+endif
 
 # the commit in the hello message; only Makefile and src count as changes. setup.o is built again when it changes
 GIT_PATHS  := Makefile src
