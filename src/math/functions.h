@@ -17,7 +17,7 @@
 //   is preserved.
 //   (cube_root optimized by Bruce D. Evans.)
 //
-// exponential, power:
+// exponential, power, and the polynomials of sin_cos_of_turns (k_sin.c, k_cos.c):
 //   Copyright (C) 2004 by Sun Microsystems, Inc. All rights reserved.
 //   Permission to use, copy, modify, and distribute this
 //   software is freely granted, provided that this notice
@@ -441,4 +441,60 @@ HD inline double radius_of_ball(double volume) {
         return sqrt(volume / PI);
     else
         return cube_root(3.0 * volume / (4.0 * PI));
+}
+
+// sine and cosine of 2 pi turns. The whole turns and quarter turns come off exactly, which leaves an angle x + y in
+// [-pi/4, pi/4], with y the part of pi/2 below the double; fdlibm's polynomials of sine and cosine then take it
+HD inline void sin_cos_of_turns(double turns, double& sine, double& cosine) {
+    constexpr double S1           = -1.66666666666666324348e-01;
+    constexpr double S2           = 8.33333333332248946124e-03;
+    constexpr double S3           = -1.98412698298579493134e-04;
+    constexpr double S4           = 2.75573137070700676789e-06;
+    constexpr double S5           = -2.50507602534068634195e-08;
+    constexpr double S6           = 1.58969099521155010221e-10;
+    constexpr double C1           = 4.16666666666666019037e-02;
+    constexpr double C2           = -1.38888888888741095749e-03;
+    constexpr double C3           = 2.48015872894767294178e-05;
+    constexpr double C4           = -2.75573143513906633035e-07;
+    constexpr double C5           = 2.08757232129817482790e-09;
+    constexpr double C6           = -1.13596475577881948265e-11;
+    constexpr double HALF_PI_HIGH = 1.57079632679489655800e+00; // pi/2 as a double
+    constexpr double HALF_PI_LOW  = 6.12323399573676603587e-17; // pi/2 minus HALF_PI_HIGH
+
+    const double in_turn  = turns - floor(turns + 0.5); // in [-1/2, 1/2], exact
+    const double quarters = 4.0 * in_turn; // exact
+    const double quarter  = floor(quarters + 0.5); // -2 .. 2
+    const double rest     = quarters - quarter; // in [-1/2, 1/2], exact
+    const double x        = rest * HALF_PI_HIGH;
+    const double y        = rest * HALF_PI_LOW;
+
+    const double z = x * x;
+    const double v = z * x;
+    const double r = S2 + z * (S3 + z * (S4 + z * (S5 + z * S6)));
+    const double s = x - ((z * (0.5 * y - v * r) - y) - v * S1);
+
+    const double w  = z * z;
+    const double rc = z * (C1 + z * (C2 + z * C3)) + w * w * (C4 + z * (C5 + z * C6));
+    const double hz = 0.5 * z;
+    const double u  = 1.0 - hz;
+    const double c  = u + (((1.0 - u) - hz) + (z * rc - x * y));
+
+    switch (((int)quarter + 4) % 4) {
+    case 0:
+        sine   = s;
+        cosine = c;
+        break;
+    case 1:
+        sine   = c;
+        cosine = -s;
+        break;
+    case 2:
+        sine   = -s;
+        cosine = -c;
+        break;
+    default:
+        sine   = -c;
+        cosine = s;
+        break;
+    }
 }

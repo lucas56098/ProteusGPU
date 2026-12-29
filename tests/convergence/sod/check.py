@@ -3,8 +3,8 @@
 import os
 import sys
 
-sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-import common    # noqa: E402
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))), "util"))
+import cases     # noqa: E402
 import riemann   # noqa: E402
 
 # must match ics/create_sod.py
@@ -13,13 +13,13 @@ SAFETY = 1.05   # widen the excluded edges slightly; the order is flat well past
 
 
 def main():
-    manifest = common.load_manifest()
+    manifest = cases.load_manifest()
     g = manifest["gamma"]
     speed = riemann.max_wave_speed(LEFT, RIGHT, g)
 
     errors = {}
     for run in manifest["runs"]:
-        d = common.load(run["outdir"])
+        d = cases.load(run["outdir"])
         x, t = d["pos"][:, 0], d["time"]
 
         # the box is periodic, so the wrap-around jump runs its own fan in from each edge
@@ -31,11 +31,11 @@ def main():
             return 1
 
         exact, _, _ = riemann.sample((x[clean] - X0) / t, LEFT, RIGHT, g)
-        errors[run["n"]] = common.l1(d["rho"][clean], exact, d["volume"][clean])
+        errors[run["n"]] = cases.l1(d["rho"][clean], exact, d["volume"][clean])
 
     print(f"        comparing |x-0.5| < {0.5 - SAFETY * speed * t:.3f}, "
           f"outside the wrap-around fans")
-    return 0 if common.report(errors, manifest["min_order"], "L1(rho)") else 1
+    return 0 if cases.report(errors, manifest["min_order"], "L1(rho)") else 1
 
 
 if __name__ == "__main__":

@@ -51,6 +51,7 @@ MODULE_TABLE = [
     ("physics", "hydro", "riemann, gradients, timesteps"),
     ("physics", "signals", "gas, mesh"),
     ("physics", "gravity_static", "gas, timesteps"),
+    ("physics", "turbulence", "gas, timesteps"),
     ("physics", "astro", "gas, timesteps, hydro, gravity_static"),
     ("app", "cells", "physics, time, migration"),
     ("app", "params", "all below"),

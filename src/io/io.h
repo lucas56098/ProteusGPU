@@ -9,6 +9,7 @@
 #include "mesh/mesh.h"
 #include "profile/profile.h"
 #include "timesteps/timesteps.h"
+#include "turbulence/turbulence.h"
 
 #include <string>
 
@@ -25,10 +26,11 @@ namespace io {
     // get number of the last snapshot in directory (-1 if none)
     int last_snapshot_number(const std::string& directory);
 
-    // stores time and top steps done of a snapshot
+    // stores time and top steps completed, as well as module-specific metadata (e.g. turbulence state)
     struct SnapshotHeader {
-        double time;
-        int    step;
+        double            time;
+        int               step;
+        turbulence::State turbulence;
     };
 
     // get time of a snapshot
@@ -48,6 +50,7 @@ namespace io {
                         double                         time,
                         int                            step,
                         const astro::Units&            units,
+                        const turbulence::State&       turbulence,
                         const cells::Cells&            cells,
                         const mesh::MeshPointers&      mesh,
                         const ghosts::GhostPointers&   ghosts,

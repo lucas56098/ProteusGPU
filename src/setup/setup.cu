@@ -21,12 +21,13 @@ namespace setup {
 
         constexpr double START_TIME = 0.0;   // start time of a new run
 
-        // stores where a run starts
+        // state that a run starts from
         struct Start {
             double                time;
-            int                   step;          // top steps done so far
-            simulation::Snapshots snapshots;     // next snapshot
-            bool                  from_snapshot; // restart from a snapshot?
+            int                   step;
+            simulation::Snapshots snapshots;
+            bool                  from_snapshot;
+            turbulence::State     turbulence;
         };
 
         // helpers (defined at end of file)
@@ -34,6 +35,7 @@ namespace setup {
         bool time_remains(const params::RunParameters& parameters, int last);
         Start read_cells(const params::RunParameters& parameters, int last, cells::Cells& cells);
         double reference_radius_of(const params::RunParameters& parameters, const cells::Cells& cells);
+        void print_turbulence_in_astro_units(const params::RunParameters& parameters);
 
     } // namespace
 
@@ -116,6 +118,16 @@ namespace setup {
         } else {
             logging::print("HYDRO: started from IC");
         }
+        if constexpr (config::turbulence) {
+            sim.turbulence.set_up(parameters.turbulence,
+                                  start.time,
+                                  start.from_snapshot,
+                                  start.turbulence,
+                                  sim.cells.position.data(),
+                                  cells::primitive_of(sim.cells),
+                                  sim.mesh.pointers());
+            if constexpr (config::astro_physics) print_turbulence_in_astro_units(parameters);
+        }
         device::print_max_memory_usage();
 
         // first sync, and snapshot 0 for a new run
@@ -130,6 +142,7 @@ namespace setup {
                                        start.time,
                                        0,
                                        parameters.astro.units,
+                                       sim.turbulence.kept(),
                                        sim.cells,
                                        sim.mesh.pointers(),
                                        sim.ghosts.pointers(),
@@ -237,13 +250,32 @@ namespace setup {
                 } else {
                     io::read_initial_conditions(parameters.ic_file.c_str(), cells);
                 }
-                return Start{START_TIME, 0, simulation::Snapshots{1, START_TIME + parameters.output_dt}, false};
+                return Start{START_TIME,
+                             0,
+                             simulation::Snapshots{1, START_TIME + parameters.output_dt},
+                             false,
+                             turbulence::State{}};
             }
 
             // restart: last snapshot
             const io::SnapshotHeader header = io::read_snapshot(parameters.output_directory, last, cells);
-            return Start{
-                header.time, header.step, simulation::Snapshots{last + 1, header.time + parameters.output_dt}, true};
+            return Start{header.time,
+                         header.step,
+                         simulation::Snapshots{last + 1, header.time + parameters.output_dt},
+                         true,
+                         header.turbulence};
+        }
+
+        // radius of a cell of vol_ref_cell_size, without it of the mean cell of the box; collective
+        // the box, V and T of the driving in the units of [astro]: kpc, km/s and Myr
+        void print_turbulence_in_astro_units(const params::RunParameters& parameters) {
+            const astro::CodeUnits        code     = astro::code_units_of(parameters.astro.units);
+            const turbulence::Parameters& driving  = parameters.turbulence;
+            const double                  turnover = 1.0 / (driving.k_driv * driving.velocity);
+            logging::print("TURBULENCE: box %g kpc, V = %g km/s, T = %g Myr",
+                           code.base.length_in_cm / astro::KPC_IN_CM,
+                           driving.velocity * code.base.velocity_in_cm_per_s / astro::KM_IN_CM,
+                           turnover * code.time_in_s / (1.0e6 * astro::YEAR_IN_S));
         }
 
         // calc reference radius for regularization by volume (from vol_ref_cell_size, else of the mean cell)

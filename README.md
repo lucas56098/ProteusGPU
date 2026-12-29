@@ -8,7 +8,7 @@ PROTEUS is a GPU-native moving mesh compressible (inviscid) hydrodynamics code f
 
 It supports 2D or 3D, static or moving mesh, on CPU or GPU (both unified and discrete memory). It is parallelized using an OpenMP + MPI hybrid (GPU-aware). It is optimized for unified memory architectures including NVIDIA (Grace Hopper) and GB200 (Grace Blackwell), targeting exascale astrophysical applications.
 
-In addition to the hydrodynamics, PROTEUS currently includes some minimal astrophysics: static gravitational potentials, radiative cooling, a stellar feedback subgrid model, and a supermassive black hole accretion and (thermal plus kinetic mode) feedback.
+In addition to the hydrodynamics, PROTEUS currently includes some minimal astrophysics: static gravitational potentials, radiative cooling, a stellar feedback subgrid model, supermassive black hole accretion and (thermal plus kinetic mode) feedback, and driven turbulence.
 
 > [!NOTE]
 > The code is under active development, so expect rapid and breaking changes.

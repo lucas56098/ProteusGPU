@@ -36,6 +36,8 @@ jobs:
             cpu-args: --cpu
           - suite: convergence
             cpu-args: --cpu
+          - suite: accuracy
+            cpu-args: --cpu
           - suite: mesh
             cpu-args: --no-cuda
     steps:

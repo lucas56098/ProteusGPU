@@ -52,6 +52,7 @@ HD inline double cube_root(double x);
 HD inline double natural_log(double x);
 HD inline double exponential(double x);
 HD inline double power(double base, double exponent);
+HD inline void sin_cos_of_turns(double turns, double& sine, double& cosine); // of the angle 2 pi turns
 
 // calc radius of a ball with given volume (2D: disc with given area)
 HD inline double radius_of_ball(double volume);

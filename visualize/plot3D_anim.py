@@ -34,6 +34,7 @@ Example (CPU debug):
 """
 
 import argparse
+import functools
 import os
 import subprocess
 import sys
@@ -57,7 +58,7 @@ def load_snapshot(path, n_ranks=None):
     from rank 0). extent is the hardcoded [0,1]^D code domain."""
     files = [path] if n_ranks is None else [_rank_path(path, r) for r in range(n_ranks)]
 
-    seeds_parts, rho_parts, vel_parts, E_parts = [], [], [], []
+    seeds_parts, rho_parts, vel_parts, E_parts, P_parts = [], [], [], [], []
     dim = None
     extent = 1.0  # domain is hardcoded to [0,1]^D in the code
     sim_time = None
@@ -73,6 +74,7 @@ def load_snapshot(path, n_ranks=None):
             rho_parts.append(f['hydro/rho'][:])
             vel_parts.append(f['hydro/vel'][:])
             E_parts.append(f['hydro/energy'][:])
+            P_parts.append(f['hydro/pressure'][:] if 'hydro/pressure' in f else None)
 
     if dim != 3:
         raise ValueError(f"need 3D snapshot, got {dim}D")
@@ -81,10 +83,20 @@ def load_snapshot(path, n_ranks=None):
     rho = np.concatenate(rho_parts, axis=0)
     vel = np.concatenate(vel_parts, axis=0)
     E = np.concatenate(E_parts, axis=0)
-    return seeds, rho, vel, E, extent, sim_time, units
+    P = None if any(p is None for p in P_parts) else np.concatenate(P_parts, axis=0)
+    return seeds, rho, vel, E, P, extent, sim_time, units
 
 
 QUANTITIES = ('rho', 'vel_mag', 'energy', 'temperature', 'xray')
+
+# colorbar titles; 'temperature' is in K when the snapshot header has units, see _extract_quantity
+QUANTITY_LABELS = {
+    'rho':         'Density',
+    'vel_mag':     'Velocity',
+    'energy':      'Energy',
+    'temperature': 'Temperature',
+    'xray':        'X-ray',
+}
 
 
 # Physical-unit display factors. Each entry is (unit-in-cgs, suffix).
@@ -122,7 +134,18 @@ def _display_factor(kind, choice, units):
     return units[key] / table[choice], choice
 
 
-def _extract_quantity(name, rho, vel, E):
+# cgs constants and mean molecular weight, as in src/astro/units.h
+_BOLTZMANN_CONSTANT    = 1.380649e-16    # erg / K
+_PROTON_MASS           = 1.67262192e-24  # g
+_MEAN_MOLECULAR_WEIGHT = 0.6             # in proton masses
+
+
+def temperature_in_kelvin(units, has_pressure=True):
+    """True when the 'temperature' field is in K: the header has units and the snapshot has a pressure field."""
+    return units is not None and has_pressure
+
+
+def _extract_quantity(name, rho, vel, E, P=None, units=None):
     if name == 'rho':
         return rho
     if name == 'vel_mag':
@@ -130,10 +153,17 @@ def _extract_quantity(name, rho, vel, E):
     if name == 'energy':
         return E
     if name == 'temperature':
-        # E is total energy per volume: E = rho*u + 0.5*rho*|v|^2
-        # Return specific internal energy u ∝ T (up to μ/k_B in code units).
-        v2 = (vel ** 2).sum(axis=1)
-        return (E - 0.5 * rho * v2) / np.maximum(rho, 1e-30)
+        # P/rho = (gamma-1) u, so T = mu m_p / k_B * P/rho, the code's own temperature (in K with header units).
+        # Without a pressure field, u = (E - rho |v|^2 / 2) / rho, which is only proportional to T.
+        if P is None:
+            v2 = (vel ** 2).sum(axis=1)
+            return (E - 0.5 * rho * v2) / np.maximum(rho, 1e-30)
+        P_over_rho = P / np.maximum(rho, 1e-30)
+        if not temperature_in_kelvin(units):
+            return P_over_rho
+        kelvin_per_code = (_MEAN_MOLECULAR_WEIGHT * _PROTON_MASS * units['velocity_cm_per_s'] ** 2
+                           / _BOLTZMANN_CONSTANT)
+        return kelvin_per_code * P_over_rho
     if name == 'xray':
         # Mock thermal-bremsstrahlung emissivity ∝ ρ² · √T.
         v2 = (vel ** 2).sum(axis=1)
@@ -817,27 +847,42 @@ class CPUBackend:
         return self.out
 
 
-_FONT_CANDIDATES = {
-    'regular': [
-        '/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf',
-        '/usr/share/fonts/dejavu-sans-fonts/DejaVuSans.ttf',
-        '/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf',
-        '/usr/share/fonts/TTF/DejaVuSans.ttf',
-    ],
-    'bold': [
-        '/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf',
-        '/usr/share/fonts/dejavu-sans-fonts/DejaVuSans-Bold.ttf',
-        '/usr/share/fonts/truetype/liberation/LiberationSans-Bold.ttf',
-        '/usr/share/fonts/TTF/DejaVuSans-Bold.ttf',
-    ],
-}
+_FONT_FILES = {'regular': 'DejaVuSans.ttf', 'bold': 'DejaVuSans-Bold.ttf'}
 
 
+@functools.lru_cache(maxsize=None)
+def _font_path(weight):
+    """Path of a DejaVu Sans font file of this weight, or None. Looks first in matplotlib's bundled fonts (present in
+    every matplotlib >= 2.0), then asks fontconfig."""
+    try:
+        import matplotlib as mpl
+        path = os.path.join(mpl.get_data_path(), 'fonts', 'ttf', _FONT_FILES[weight])
+        if os.path.isfile(path):
+            return path
+    except ImportError:
+        pass
+    pattern = 'DejaVu Sans:bold' if weight == 'bold' else 'DejaVu Sans'
+    try:
+        out = subprocess.run(['fc-match', '-f', '%{file}', pattern],
+                             capture_output=True, text=True, timeout=5)
+        path = out.stdout.strip()
+        if out.returncode == 0 and path.lower().endswith(('.ttf', '.otf')) and os.path.isfile(path):
+            return path
+    except (OSError, subprocess.SubprocessError):
+        pass
+    print(f"[overlay] WARNING: no DejaVu Sans ({weight}) found, using Pillow's built-in font", file=sys.stderr)
+    return None
+
+
+@functools.lru_cache(maxsize=None)
 def _load_font(weight, size):
-    for path in _FONT_CANDIDATES[weight]:
-        if os.path.exists(path):
-            return ImageFont.truetype(path, size)
-    return ImageFont.load_default()
+    path = _font_path(weight)
+    if path is not None:
+        return ImageFont.truetype(path, size)
+    try:
+        return ImageFont.load_default(size=size)  # scalable, Pillow >= 10.1
+    except TypeError:
+        return ImageFont.load_default()  # fixed size, older Pillow
 
 
 # 12 edges of the unit cube, expressed as pairs of corner indices in
@@ -917,8 +962,25 @@ def draw_smbh_marker_on_frame(frame_rgb, cam, fwd, right, up, fov, W, H,
     return np.asarray(img.convert('RGB'))
 
 
+def _tick_labels(values):
+    """Colorbar tick labels with just enough digits to tell neighbouring ticks apart: the last digit shown is one
+    below the leading digit of the smallest gap between ticks. So integers when the gap is above 10, one decimal for
+    a gap in (1, 10], two for (0.1, 1], and so on. Values below 1e-3 or from 1e5 up are in scientific notation, with
+    the same last digit."""
+    gaps = [abs(a - b) for a, b in zip(values, values[1:]) if a != b]
+    if not gaps or not all(np.isfinite(values)):
+        return [f'{v:.3g}' for v in values]
+    # power of ten of the last digit shown, e.g. -1 (one decimal) for a gap in (1, 10]
+    last_digit = int(np.ceil(np.log10(min(gaps)))) - 2
+    biggest = max(abs(v) for v in values)
+    if biggest >= 1e5 or biggest < 1e-3:
+        mantissa_digits = max(0, int(np.floor(np.log10(biggest))) - last_digit)
+        return [f'{v:.{mantissa_digits}e}' for v in values]
+    return [f'{v:.{max(0, -last_digit)}f}' for v in values]
+
+
 def draw_overlay(frame_rgb, sim_t, scale_bar_unit, scale_bar_pixels,
-                 brand='ProteusGPU', brand_color=(200, 200, 205), brand_opacity=0.20,
+                 brand=None, brand_color=(200, 200, 205), brand_opacity=0.20,
                  colorbar=None,
                  length_factor=1.0, length_unit='',
                  time_factor=1.0, time_unit=''):
@@ -932,14 +994,13 @@ def draw_overlay(frame_rgb, sim_t, scale_bar_unit, scale_bar_pixels,
     fontsize = max(16, int(0.030 * H))
     linewidth = max(3, int(0.0055 * H))
 
-    # current time
+    # current time, top left (bottom right holds the optional brand)
     f_time = _load_font('regular', fontsize)
     t_val = sim_t * float(time_factor)
     t_suf = f' {time_unit}' if time_unit else ''
-    t_text = f't = {sim_t:.2f}{t_suf}'
+    t_text = f't = {t_val:.2f}{t_suf}'
     bbox = d.textbbox((0, 0), t_text, font=f_time)
-    tw, th = bbox[2] - bbox[0], bbox[3] - bbox[1]
-    d.text((W - tw - margin, H - th - margin), t_text, font=f_time, fill=(255, 255, 255, 230))
+    d.text((margin - bbox[0], margin - bbox[1]), t_text, font=f_time, fill=(255, 255, 255, 230))
 
     # colorbar
     if colorbar is not None:
@@ -969,15 +1030,18 @@ def draw_overlay(frame_rgb, sim_t, scale_bar_unit, scale_bar_pixels,
         n_ticks = 5
         log_scale = colorbar.get('log', True)
         vmin, vmax = colorbar['vmin'], colorbar['vmax']
-        for i in range(n_ticks):
-            frac = i / (n_ticks - 1)
+        fracs = [i / (n_ticks - 1) for i in range(n_ticks)]
+        if log_scale and vmin > 0 and vmax > 0:
+            lv0, lv1 = np.log(vmin), np.log(vmax)
+            values = [np.exp(lv1 - frac * (lv1 - lv0)) for frac in fracs]
+        else:
+            values = [vmax - frac * (vmax - vmin) for frac in fracs]
+        if colorbar.get('log10_ticks'):
+            labels = [f'{np.log10(vv):.1f}' for vv in values]
+        else:
+            labels = _tick_labels(values)
+        for frac, label in zip(fracs, labels):
             y = cbar_y0 + int(frac * cbar_h)
-            if log_scale and vmin > 0 and vmax > 0:
-                lv0, lv1 = np.log(vmin), np.log(vmax)
-                vv = np.exp(lv1 - frac * (lv1 - lv0))
-            else:
-                vv = vmax - frac * (vmax - vmin)
-            label = f'{vv:.4g}'
             bbox = d.textbbox((0, 0), label, font=f_tick)
             ltw, lth = bbox[2] - bbox[0], bbox[3] - bbox[1]
             #d.line([(cbar_x0 - 6, y), (cbar_x0 - 1, y)],
@@ -996,19 +1060,21 @@ def draw_overlay(frame_rgb, sim_t, scale_bar_unit, scale_bar_pixels,
     bar_x0 = margin
     bar_x1 = bar_x0 + scale_bar_pixels
     label_gap = max(14, int(0.022 * H))
-    d.text((bar_x0 + (scale_bar_pixels - lw) / 2, bar_y - lh - label_gap),
+    # centered over the bar, but never left of the margin when wider than the bar
+    d.text((max(margin, bar_x0 + (scale_bar_pixels - lw) / 2), bar_y - lh - label_gap),
            label, font=f_scale, fill=(255, 255, 255, 230))
     d.line([(bar_x0, bar_y), (bar_x1, bar_y)],
            fill=(255, 255, 255, 230), width=linewidth)
 
-    # code name
-    f_brand = _load_font('bold', max(20, int(0.050 * H)))
-    bbox = d.textbbox((0, 0), brand, font=f_brand)
-    bw, bh = bbox[2] - bbox[0], bbox[3] - bbox[1]
-    br, bg_, bb = (int(round(c)) for c in brand_color)
-    ba = int(round(max(0.0, min(1.0, brand_opacity)) * 255))
-    d.text((W - bw - margin, H - bh - margin - int(0.4 * bh)),
-           brand, font=f_brand, fill=(br, bg_, bb, ba))
+    # code name watermark, only when a brand text is given
+    if brand:
+        f_brand = _load_font('bold', max(20, int(0.050 * H)))
+        bbox = d.textbbox((0, 0), brand, font=f_brand)
+        bw, bh = bbox[2] - bbox[0], bbox[3] - bbox[1]
+        br, bg_, bb = (int(round(c)) for c in brand_color)
+        ba = int(round(max(0.0, min(1.0, brand_opacity)) * 255))
+        d.text((W - bw - margin, H - bh - margin - int(0.4 * bh)),
+               brand, font=f_brand, fill=(br, bg_, bb, ba))
 
     out = Image.alpha_composite(img, overlay).convert('RGB')
     return np.asarray(out)
@@ -1075,6 +1141,7 @@ class SnapshotProvider:
         self.args = args
         self.extent = None
         self.units = None
+        self.has_pressure = False
         self._fields_share = (args.color_quantity == args.quantity)
         # snap_idx → simulation time
         self._times = {}
@@ -1099,6 +1166,20 @@ class SnapshotProvider:
             self._mode = 'range'
             assert args.end_snap is not None and args.end_snap >= args.start_snap
             self.first_snap = args.start_snap
+            # with --uniform-time, the time of every snapshot of the range, from its header
+            self._range_times = None
+            if getattr(args, 'uniform_time', False):
+                self._range_times = np.array([self._header_time(s)
+                                              for s in range(args.start_snap, args.end_snap + 1)])
+                if np.any(np.diff(self._range_times) < 0):
+                    raise ValueError("--uniform-time needs snapshots in order of time")
+
+    def _header_time(self, snap_idx):
+        path = self._path_for(snap_idx)
+        if getattr(self.args, 'n_ranks', None) is not None:
+            path = _rank_path(path, 0)
+        with h5py.File(path, 'r') as f:
+            return float(f['header'].attrs['time'])
 
     def _path_for(self, snap_idx):
         if self._mode == 'single':
@@ -1113,6 +1194,14 @@ class SnapshotProvider:
         evolve = max(1, total_frames - hold)
         if f >= evolve:
             return self.args.end_snap
+        if self._range_times is not None:
+            # the snapshot nearest in time to evenly spaced times from the first to the last snapshot
+            times = self._range_times
+            t = times[0] + (times[-1] - times[0]) * f / max(1, evolve - 1)
+            i = int(np.clip(np.searchsorted(times, t), 1, n - 1)) if n > 1 else 0
+            if n > 1 and t - times[i - 1] < times[i] - t:
+                i -= 1
+            return self.args.start_snap + i
         return self.args.start_snap + min(n - 1, int(f / evolve * n))
 
     def _cache_paths(self, snap_idx):
@@ -1166,19 +1255,21 @@ class SnapshotProvider:
             with h5py.File(path, 'r') as fh:
                 sim_t = float(fh['header'].attrs.get('time', 0.0))
                 self.units = _read_units(fh['header'].attrs)
+                self.has_pressure = 'hydro/pressure' in fh
             extent = 1.0  # domain is hardcoded to [0,1]^D in the code
             print(f"[cache] loaded snap {snap_idx} from {os.path.dirname(seeds_p)}")
         else:
             n_ranks = getattr(self.args, 'n_ranks', None)
-            full_seeds, rho, vel, E, extent, sim_t, units = load_snapshot(path, n_ranks=n_ranks)
+            full_seeds, rho, vel, E, P, extent, sim_t, units = load_snapshot(path, n_ranks=n_ranks)
             self.units = units
+            self.has_pressure = P is not None
             seeds = full_seeds.astype(np.float32, copy=False)
-            values_op = _extract_quantity(self.args.quantity, rho, vel, E)\
+            values_op = _extract_quantity(self.args.quantity, rho, vel, E, P, units)\
                             .astype(np.float32, copy=False)
             if self._fields_share:
                 values_c = values_op
             else:
-                values_c = _extract_quantity(self.args.color_quantity, rho, vel, E)\
+                values_c = _extract_quantity(self.args.color_quantity, rho, vel, E, P, units)\
                                 .astype(np.float32, copy=False)
             print(f"[load] {path}  cells={len(seeds)}  extent={extent}  t={sim_t}")
             if seeds_p:
@@ -1337,16 +1428,20 @@ def prepare_render_context(provider, extent, args, backend):
     cbar_info = None
     if not args.no_overlay and not args.no_colorbar:
         cbar_tf_rgb = (np.clip(tf_np[:, :3], 0.0, 1.0) * 255).astype(np.uint8)
-        cb_label = args.color_quantity
+        cb_label = QUANTITY_LABELS.get(args.color_quantity, args.color_quantity)
         cb_fac = 1.0
-        # Only vel_mag gets a physical velocity unit for now (rho/energy/temp/xray
-        # need extra conversions or μ; deliberately out of scope).
+        log10_ticks = False  # tick labels as log10 of the value (temperature in K)
+        # vel_mag is converted for display only; temperature is already in K when loaded (rho/energy/xray stay in
+        # code units)
         if args.color_quantity == 'vel_mag' and vel_unit:
             cb_fac = vel_fac
-            cb_label = f'vel_mag [{vel_unit}]'
+            cb_label = f'{cb_label} [{vel_unit}]'
+        if args.color_quantity == 'temperature' and temperature_in_kelvin(provider.units, provider.has_pressure):
+            cb_label = f'{cb_label} [log K]'
+            log10_ticks = True
         cbar_info = dict(tf_rgb=cbar_tf_rgb,
                          vmin=float(vmin_c) * cb_fac, vmax=float(vmax_c) * cb_fac,
-                         label=cb_label, log=bool(args.log))
+                         label=cb_label, log=bool(args.log), log10_ticks=log10_ticks)
 
     pixels_per_box_unit = args.height / (2.0 * radius * fov)
     scale_bar_pixels = max(2, int(round(args.scale_bar_unit * pixels_per_box_unit)))
@@ -1437,7 +1532,7 @@ def render_animation(provider, extent, args, backend):
 
     try:
         t_start = time.time()
-        for f in range(args.frames):
+        for f in range(args.frame_start, args.frame_end):
             snap_idx = provider.snap_for_frame(f, args.frames)
             snap = backend.fetch(provider, snap_idx)
 
@@ -1470,9 +1565,10 @@ def render_animation(provider, extent, args, backend):
                 if last_use:
                     provider.evict_disk_cache(snap_idx)
 
-            if (f + 1) % 20 == 0 or f == 0:
+            n_done = f + 1 - args.frame_start
+            if n_done % 20 == 0 or n_done == 1:
                 elapsed = time.time() - t_start
-                eta = elapsed / (f + 1) * (args.frames - f - 1)
+                eta = elapsed / n_done * (args.frame_end - f - 1)
                 print(f"[render]   elapsed {elapsed:.1f}s  eta {eta:.1f}s")
     finally:
         proc.stdin.close()
@@ -1562,13 +1658,13 @@ def add_common_render_args(p):
 
     p.add_argument('--no-cube-edges', dest='cube_edges', action='store_false',
                    help='disable the bounding-cube wireframe (drawn on by '
-                        'default at low gray so the box silhouette stays '
+                        'default in mid gray so the box silhouette stays '
                         'visible against the dark background)')
     p.set_defaults(cube_edges=True)
     p.add_argument('--cube-edge-color', type=float, nargs=3,
-                   default=(0.1, 0.1, 0.1), metavar=('R', 'G', 'B'),
+                   default=(0.55, 0.55, 0.55), metavar=('R', 'G', 'B'),
                    help='RGB color of the bounding cube edges, 0-1 per '
-                        'channel (default 0.1 gray)')
+                        'channel (default 0.55 gray)')
     p.add_argument('--cube-edge-alpha', type=float, default=1.0,
                    help='opacity of the cube edges, 0-1 (default 1.0)')
     p.add_argument('--smbh', action='store_true',
@@ -1605,8 +1701,9 @@ def add_common_render_args(p):
                         "UnitLength/UnitVelocity in the header.")
     p.add_argument('--scale-bar-unit', type=float, default=0.1,
                    help='length scale label in box units (default 0.1)')
-    p.add_argument('--brand', default='ProteusGPU',
-                   help='bottom-right watermark text (empty string disables)')
+    p.add_argument('--brand', nargs='?', const='PROTEUS', default=None, metavar='TEXT',
+                   help='draw a bottom-right watermark: --brand alone writes PROTEUS, --brand TEXT writes TEXT '
+                        '(default: no watermark)')
     p.add_argument('--brand-color', type=int, nargs=3, default=(200, 200, 205),
                    metavar=('R', 'G', 'B'),
                    help='watermark color, 0-255 per channel (default: 200 200 205)')
@@ -1689,6 +1786,19 @@ def main():
     p.add_argument('--hold-turns', type=float, default=1.0,
                    help='full rotations performed during the hold phase '
                         '(only used when --hold-frames > 0); default 1.0.')
+    p.add_argument('--uniform-time', action='store_true',
+                   help='map frames to evenly spaced simulation times (each frame shows the snapshot nearest its '
+                        'time, read from the headers) instead of evenly over the snapshot indices, so that the '
+                        'movie runs at one speed when the output spacing changes within the range')
+    p.add_argument('--frame-start', type=int, default=0,
+                   help='first frame index (0-based) to render; with '
+                        '--frame-end, renders a chunk of the full --frames '
+                        'animation (same camera path and snapshot mapping) so '
+                        'chunks can run in parallel and be concatenated. Set '
+                        'explicit --vmin/--vmax/--color-vmin/--color-vmax so '
+                        'all chunks share one transfer function.')
+    p.add_argument('--frame-end', type=int, default=None,
+                   help='last frame index to render, exclusive (default: --frames)')
     p.add_argument('--crf', type=int, default=18)
     p.add_argument('--evict-cache', action='store_true',
                    help='delete each snapshot\'s cached .npy files as soon '
@@ -1740,7 +1850,16 @@ def main():
         print(f"[mode] multi-rank: concatenating {args.n_ranks} files per snapshot")
     print(f"[fields] opacity='{args.quantity}'  color='{args.color_quantity}'")
 
+    if args.frame_end is None:
+        args.frame_end = args.frames
+    if not (0 <= args.frame_start < args.frame_end <= args.frames):
+        print("ERROR: need 0 <= --frame-start < --frame-end <= --frames "
+              f"(got {args.frame_start}, {args.frame_end}, {args.frames})",
+              file=sys.stderr)
+        sys.exit(2)
+
     provider = SnapshotProvider(args)
+    provider.first_snap = provider.snap_for_frame(args.frame_start, args.frames)
     provider.load_arrays(provider.first_snap)
     extent = provider.extent
 

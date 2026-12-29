@@ -85,15 +85,16 @@ namespace timesteps {
         // begin a new top step (cut at stop_time)
         if (sync.ends_top_step) {
             const double length = length_of_top_step(active, cfl_step);
-            const bool   cut    = sync.time + length > stop_time;
-            start_time          = sync.time;
-            this->length        = cut ? stop_time - sync.time : length;
-            end_time            = cut ? stop_time : sync.time + length;
-            tick_length         = std::ldexp(this->length, -FINEST_BIN);
-            n_syncs             = 0;
-            n_cell_steps        = 0;
-            fastest_mesh_speed  = 0.0;
-            sync.tick           = 0;
+            // a top step that would end within round-off before stop_time ends there, not one tiny step short of it
+            const bool cut     = sync.time + length > stop_time - 1e-12 * length;
+            start_time         = sync.time;
+            this->length       = cut ? stop_time - sync.time : length;
+            end_time           = cut ? stop_time : sync.time + length;
+            tick_length        = std::ldexp(this->length, -FINEST_BIN);
+            n_syncs            = 0;
+            n_cell_steps       = 0;
+            fastest_mesh_speed = 0.0;
+            sync.tick          = 0;
         }
         n_cell_steps += active.n;
 
