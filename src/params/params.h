@@ -7,6 +7,7 @@
 
 #include "astro/astro.h"
 #include "gravity_static/gravity_static.h"
+#include "turbulence/turbulence.h"
 
 #include <string>
 
@@ -34,6 +35,9 @@ namespace params {
 
         // static gravity (code units)
         gravity_static::Parameters gravity_static;
+
+        // with turbulence: the driving, in code units
+        turbulence::Parameters turbulence;
 
         // astro physics (code units and sources)
         astro::Parameters astro;

@@ -8,8 +8,8 @@ import sys
 
 import numpy as np
 
-sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-import common  # noqa: E402
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))), "util"))
+import cases  # noqa: E402
 
 
 def exact_v_phi(xi):
@@ -18,11 +18,11 @@ def exact_v_phi(xi):
 
 
 def main():
-    manifest = common.load_manifest()
+    manifest = cases.load_manifest()
 
     errors = {}
     for run in manifest["runs"]:
-        d = common.load(run["outdir"])
+        d = cases.load(run["outdir"])
         x, y = d["pos"][:, 0] - 0.5, d["pos"][:, 1] - 0.5
         r = np.sqrt(x * x + y * y)
 
@@ -32,9 +32,9 @@ def main():
         v_phi[turning] = (d["vel"][turning, 0] * y[turning]
                           - d["vel"][turning, 1] * x[turning]) / r[turning]
 
-        errors[run["n"]] = common.l1(v_phi, exact_v_phi(r), d["volume"])
+        errors[run["n"]] = cases.l1(v_phi, exact_v_phi(r), d["volume"])
 
-    return 0 if common.report(errors, manifest["min_order"], "L1(v_phi)") else 1
+    return 0 if cases.report(errors, manifest["min_order"], "L1(v_phi)") else 1
 
 
 if __name__ == "__main__":

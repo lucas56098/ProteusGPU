@@ -12,6 +12,7 @@
 #include "params/params.h"
 #include "signals/signals.h"
 #include "timesteps/timesteps.h"
+#include "turbulence/turbulence.h"
 
 #include <chrono>
 #include <string>
@@ -32,6 +33,7 @@ namespace simulation {
         cells::Cells                  cells;
         astro::Sources                sources;
         gravity_static::GravityStatic gravity_static;
+        turbulence::Turbulence        turbulence;
         signals::Signals              signals;
         domain::Domain                domain;
         ghosts::Ghosts                ghosts;

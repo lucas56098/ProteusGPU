@@ -84,6 +84,7 @@ namespace params {
         // helpers (defined at end of file)
         void read_astro_parameters(Section section, astro::Parameters& astro);
         void read_gravity_static_parameters(Section gravity_section, gravity_static::Parameters& gravity);
+        void read_turbulence_parameters(Section section, turbulence::Parameters& turbulence);
         std::string range_in_words(double smallest, double largest);
 
     } // namespace
@@ -143,6 +144,7 @@ namespace params {
         if constexpr (config::gravity_static) {
             read_gravity_static_parameters(file.section("gravity_static"), run.gravity_static);
         }
+        if constexpr (config::turbulence) read_turbulence_parameters(file.section("turbulence"), run.turbulence);
         if constexpr (config::astro_physics) read_astro_parameters(file.section("astro"), run.astro);
 
         // stop if a key was not read
@@ -180,6 +182,44 @@ namespace params {
                                        SMALLEST_POSITIVE,
                                        0.5,
                                        "the half width of the uniform part around the centre, 0.5 for no buffer");
+        }
+
+        // read [turbulence], in code units, wave numbers in units of 2 pi / L; the wave numbers have defaults, 
+        // and k_driv lies between k_min and k_max
+        void read_turbulence_parameters(Section section, turbulence::Parameters& turbulence) {
+            constexpr double MOST_WAVE_NUMBER = 32.0;
+            turbulence.velocity               = section.number(
+                "velocity", SMALLEST_POSITIVE, NO_UPPER_END, "the velocity dispersion the driving aims at");
+            turbulence.alpha_corr = section.number("alpha_corr",
+                                                   SMALLEST_POSITIVE,
+                                                   NO_UPPER_END,
+                                                   "the amplitude coefficient, energy input (alpha_corr V)^3 / L");
+            turbulence.sol_weight =
+                section.number("sol_weight", 0.0, 1.0, "the solenoidal weight, 1 solenoidal, 0 compressive");
+            if (section.has("k_min")) {
+                turbulence.k_min = section.number(
+                    "k_min", SMALLEST_POSITIVE, MOST_WAVE_NUMBER, "the smallest driven wave number, in 2 pi / L");
+            }
+            if (section.has("k_max")) {
+                turbulence.k_max = section.number(
+                    "k_max", SMALLEST_POSITIVE, MOST_WAVE_NUMBER, "the largest driven wave number, in 2 pi / L");
+            }
+            if (section.has("k_driv")) {
+                turbulence.k_driv = section.number(
+                    "k_driv", SMALLEST_POSITIVE, MOST_WAVE_NUMBER, "the driving wave number, in 2 pi / L");
+            }
+            if (!(turbulence.k_min < turbulence.k_driv && turbulence.k_driv < turbulence.k_max)) {
+                logging::stop_run("INPUT: [turbulence] needs k_min < k_driv < k_max, they are %g, %g, %g",
+                                  turbulence.k_min,
+                                  turbulence.k_driv,
+                                  turbulence.k_max);
+            }
+            if (section.has("steps_per_turnover")) {
+                turbulence.steps_per_turnover = section.whole_number(
+                    "steps_per_turnover", 1, 1L << 30, "the OU steps per turnover time, new driving patterns");
+            }
+            turbulence.random_seed =
+                section.whole_number("random_seed", 0, 1L << 53, "the seed of the random driving sequence");
         }
 
         // read [astro] (only keys of the options switched on)

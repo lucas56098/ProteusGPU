@@ -32,5 +32,10 @@
 3d_gpu_mpi_gpu_aware          dim=3 cuda use_openmp use_mpi gpu_aware_mpi
 3d_gpu_mpi_profiling          dim=3 cuda use_openmp use_mpi moving_mesh individual_timesteps enable_profiling
 
+2d_cpu_turbulence             dim=2 use_openmp moving_mesh turbulence
+3d_cpu_turbulence_band        dim=3 use_openmp moving_mesh turbulence turbulence_spectrum_band turbulence_auto_amplitude
+3d_gpu_mpi_individual_turbulence dim=3 cuda use_openmp use_mpi moving_mesh individual_timesteps turbulence turbulence_thermal_balance
+3d_gpu_turbulence_cooling     dim=3 cuda use_openmp moving_mesh astro_physics cooling turbulence turbulence_thermal_balance turbulence_auto_amplitude
+
 2d_cpu_moving_gravity         dim=2 use_openmp moving_mesh gravity_static gravity_static_axis
 3d_gpu_individual_gravity     dim=3 cuda use_openmp individual_timesteps gravity_static gravity_static_axis

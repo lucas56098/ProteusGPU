@@ -40,6 +40,11 @@
 #error "CONFIG: gravity_static_nfw, _hernquist and _smbh need astro_physics, for the units of their parameters"
 #endif
 
+#if !defined(TURBULENCE) &&                                                                                            \
+    (defined(TURBULENCE_SPECTRUM_BAND) || defined(TURBULENCE_THERMAL_BALANCE) || defined(TURBULENCE_AUTO_AMPLITUDE))
+#error "CONFIG: turbulence_spectrum_band, turbulence_thermal_balance and turbulence_auto_amplitude need turbulence"
+#endif
+
 /* ---- HD ---- */
 
 // mark a function that can be called on CPU and GPU
@@ -195,8 +200,30 @@ namespace config {
     // any AGN feedback
     constexpr bool agn = agn_thermal || agn_kinetic;
 
+// driven turbulence (turbulence) and its variants
+#ifdef TURBULENCE
+    constexpr bool turbulence = true;
+#else
+    constexpr bool turbulence = false;
+#endif
+#ifdef TURBULENCE_SPECTRUM_BAND
+    constexpr bool turbulence_spectrum_band = true;
+#else
+    constexpr bool turbulence_spectrum_band = false;
+#endif
+#ifdef TURBULENCE_THERMAL_BALANCE
+    constexpr bool turbulence_thermal_balance = true;
+#else
+    constexpr bool turbulence_thermal_balance = false;
+#endif
+#ifdef TURBULENCE_AUTO_AMPLITUDE
+    constexpr bool turbulence_auto_amplitude = true;
+#else
+    constexpr bool turbulence_auto_amplitude = false;
+#endif
+
     // any source terms around the hydro (they share the source clocks of the cells)
-    constexpr bool has_sources = astro_physics || gravity_static;
+    constexpr bool has_sources = astro_physics || gravity_static || turbulence;
 
     /* ---- mesh regularization ---- */
 

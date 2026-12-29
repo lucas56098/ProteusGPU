@@ -936,7 +936,7 @@ def draw_overlay(frame_rgb, sim_t, scale_bar_unit, scale_bar_pixels,
     f_time = _load_font('regular', fontsize)
     t_val = sim_t * float(time_factor)
     t_suf = f' {time_unit}' if time_unit else ''
-    t_text = f't = {sim_t:.2f}{t_suf}'
+    t_text = f't = {t_val:.2f}{t_suf}'
     bbox = d.textbbox((0, 0), t_text, font=f_time)
     tw, th = bbox[2] - bbox[0], bbox[3] - bbox[1]
     d.text((W - tw - margin, H - th - margin), t_text, font=f_time, fill=(255, 255, 255, 230))
@@ -1437,7 +1437,7 @@ def render_animation(provider, extent, args, backend):
 
     try:
         t_start = time.time()
-        for f in range(args.frames):
+        for f in range(args.frame_start, args.frame_end):
             snap_idx = provider.snap_for_frame(f, args.frames)
             snap = backend.fetch(provider, snap_idx)
 
@@ -1470,9 +1470,10 @@ def render_animation(provider, extent, args, backend):
                 if last_use:
                     provider.evict_disk_cache(snap_idx)
 
-            if (f + 1) % 20 == 0 or f == 0:
+            n_done = f + 1 - args.frame_start
+            if n_done % 20 == 0 or n_done == 1:
                 elapsed = time.time() - t_start
-                eta = elapsed / (f + 1) * (args.frames - f - 1)
+                eta = elapsed / n_done * (args.frame_end - f - 1)
                 print(f"[render]   elapsed {elapsed:.1f}s  eta {eta:.1f}s")
     finally:
         proc.stdin.close()
@@ -1689,6 +1690,15 @@ def main():
     p.add_argument('--hold-turns', type=float, default=1.0,
                    help='full rotations performed during the hold phase '
                         '(only used when --hold-frames > 0); default 1.0.')
+    p.add_argument('--frame-start', type=int, default=0,
+                   help='first frame index (0-based) to render; with '
+                        '--frame-end, renders a chunk of the full --frames '
+                        'animation (same camera path and snapshot mapping) so '
+                        'chunks can run in parallel and be concatenated. Set '
+                        'explicit --vmin/--vmax/--color-vmin/--color-vmax so '
+                        'all chunks share one transfer function.')
+    p.add_argument('--frame-end', type=int, default=None,
+                   help='last frame index to render, exclusive (default: --frames)')
     p.add_argument('--crf', type=int, default=18)
     p.add_argument('--evict-cache', action='store_true',
                    help='delete each snapshot\'s cached .npy files as soon '
@@ -1740,7 +1750,16 @@ def main():
         print(f"[mode] multi-rank: concatenating {args.n_ranks} files per snapshot")
     print(f"[fields] opacity='{args.quantity}'  color='{args.color_quantity}'")
 
+    if args.frame_end is None:
+        args.frame_end = args.frames
+    if not (0 <= args.frame_start < args.frame_end <= args.frames):
+        print("ERROR: need 0 <= --frame-start < --frame-end <= --frames "
+              f"(got {args.frame_start}, {args.frame_end}, {args.frames})",
+              file=sys.stderr)
+        sys.exit(2)
+
     provider = SnapshotProvider(args)
+    provider.first_snap = provider.snap_for_frame(args.frame_start, args.frames)
     provider.load_arrays(provider.first_snap)
     extent = provider.extent
 

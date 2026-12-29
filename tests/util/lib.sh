@@ -5,6 +5,7 @@
 #                                             FILE details, of which the last 30 lines are shown
 #   result_summary                            the counts and the failures; returns 1 if a test failed
 #   work_dir NAME                             makes a work folder for the suite and prints its path
+#   has_gpu                                   succeeds if nvidia-smi lists a GPU on this machine
 #
 # A result is a line on the terminal, and with TEST_RESULTS set also a test of a CTRF report, one per line of that
 # file: tests/util/ctrf.py makes the report of them. A test lasts from the result before it (or result_suite) to its
@@ -30,6 +31,10 @@ _result_ms() {
     else
         echo $(($(date +%s) * 1000))
     fi
+}
+
+has_gpu() {
+    command -v nvidia-smi > /dev/null 2>&1 && nvidia-smi -L 2> /dev/null | grep -q '^GPU '
 }
 
 result_suite() {

@@ -36,10 +36,12 @@ namespace integrator {
 
         // helpers (defined at end of file)
         void begin_steps(simulation::Simulation& sim, const CellsOfSync& of_sync);
+
         void find_cfl_steps(const params::RunParameters& parameters,
                             const mesh::CellList&        list,
                             const mesh::Mesh&            mesh,
                             const astro::Sources&        sources,
+                            const turbulence::Turbulence& turbulence,
                             double                       longest_step_that_matters,
                             const domain::Domain&        domain,
                             double                       drift_margin,
@@ -48,15 +50,16 @@ namespace integrator {
         double seconds_left(const simulation::Simulation& sim);
 
         mesh::CellList go_to_next_sync(simulation::Simulation& sim, const CellsOfSync& of_sync);
-        void end_steps_longer_than_their_cfl_step(const params::RunParameters& parameters,
-                                                  const mesh::Mesh&            mesh,
-                                                  ghosts::Ghosts&              ghosts,
-                                                  const domain::Domain&        domain,
-                                                  const astro::Sources&        sources,
-                                                  signals::Signals&            signals,
-                                                  const timesteps::Sync&       sync,
-                                                  timesteps::TopStep&          top,
-                                                  cells::Cells&                cells);
+        void end_steps_longer_than_their_cfl_step(const params::RunParameters&  parameters,
+                                                  const mesh::Mesh&             mesh,
+                                                  ghosts::Ghosts&               ghosts,
+                                                  const domain::Domain&         domain,
+                                                  const astro::Sources&         sources,
+                                                  const turbulence::Turbulence& turbulence,
+                                                  signals::Signals&             signals,
+                                                  const timesteps::Sync&        sync,
+                                                  timesteps::TopStep&           top,
+                                                  cells::Cells&                 cells);
 
         void move_mesh(simulation::Simulation& sim, mesh::CellList& active, device::Array<Vec>& seeds);
         double cut_again_if_unbalanced(domain::Domain& domain,
@@ -177,19 +180,26 @@ namespace integrator {
             const timers::Scope timer("START");
 
             // steps end at the next snapshot or at time_end
-            const double stop_time = std::min(sim.snapshots.next_time, sim.parameters.time_end);
+            // a top step also ends where the turbulence driving takes a new pattern
+            const double stop_time = std::min(
+                {sim.snapshots.next_time, sim.parameters.time_end, sim.turbulence.end_of_pattern(sim.sync.time)});
 
             // find cold gas near the centre for the AGN
             {
                 const timers::Scope timer("AGN_PREPARE");
                 sim.sources.prepare(sim.sync, sim.cells.position.data(), state, on_mesh);
             }
-
+            // update turbulence driving pattern
+            if constexpr (config::turbulence) {
+                const timers::Scope timer("TURBULENCE");
+                sim.turbulence.update(sim.sync.time, sim.cells.position.data(), state, on_mesh);
+            }
             // CFL steps
             find_cfl_steps(sim.parameters,
                            active,
                            sim.mesh,
                            sim.sources,
+                           sim.turbulence,
                            sim.top.longest_step_that_matters(sim.sync, stop_time),
                            sim.domain,
                            sim.top.drift_margin(sim.sync),
@@ -202,6 +212,7 @@ namespace integrator {
                 sim.top.begin_steps(
                     active, sim.cells.cfl_step.data(), stop_time, on_mesh, sim.ghosts, sim.sync, sim.cells.steps);
             }
+            if (sim.sync.ends_top_step) sim.turbulence.begin_top_step(sim.top.length_of_this_top_step());
             const timesteps::StepPointers at_sync = sim.top.pointers(sim.sync, sim.cells.steps);
 
             // 1st half of sources
@@ -209,6 +220,12 @@ namespace integrator {
                 const timers::Scope          timer("SOURCES");
                 const timesteps::SourceTimes time = sim.top.times_of_sources(
                     timesteps::Half::first, active, sim.cells.steps, sim.cells.source_clock.data());
+                sim.turbulence.apply_half(time,
+                                          active,
+                                          sim.cells.position.data(),
+                                          on_mesh.volume,
+                                          state,
+                                          sim.sources.lowest_specific_energy());
                 sim.gravity_static.apply_half(time, active, sim.cells.position.data(), state);
                 sim.sources.apply_first_half(time, active, sim.cells.position.data(), state);
             }
@@ -258,17 +275,17 @@ namespace integrator {
         }
 
         // calc CFL steps of cells in list (shortened near AGN and by signals)
-        void find_cfl_steps(const params::RunParameters& parameters,
-                            const mesh::CellList&        list,
-                            const mesh::Mesh&            mesh,
-                            const astro::Sources&        sources,
-                            double                       longest_step_that_matters,
-                            const domain::Domain&        domain,
-                            double                       drift_margin,
-                            signals::Signals&            signals,
-                            cells::Cells&                cells) {
+        void find_cfl_steps(const params::RunParameters&  parameters,
+                            const mesh::CellList&         list,
+                            const mesh::Mesh&             mesh,
+                            const astro::Sources&         sources,
+                            const turbulence::Turbulence& turbulence,
+                            double                        longest_step_that_matters,
+                            const domain::Domain&         domain,
+                            double                        drift_margin,
+                            signals::Signals&             signals,
+                            cells::Cells&                 cells) {
 
-            // mesh and primvars
             const mesh::MeshPointers     on_mesh = mesh.pointers();
             const gas::PrimitivePointers state   = cells::primitive_of(cells);
 
@@ -284,6 +301,8 @@ namespace integrator {
                                                        on_mesh,
                                                        parameters.cfl_fraction,
                                                        cells.cfl_step.data());
+                turbulence.shorten_cfl_steps(
+                    list, cells.position.data(), on_mesh, parameters.cfl_fraction, cells.cfl_step.data());
             }
 
             // shorten by signals from other cells (individual timesteps)
@@ -344,6 +363,7 @@ namespace integrator {
                                                      sim.ghosts,
                                                      sim.domain,
                                                      sim.sources,
+                                                     sim.turbulence,
                                                      sim.signals,
                                                      sim.sync,
                                                      sim.top,
@@ -360,6 +380,7 @@ namespace integrator {
                                                   ghosts::Ghosts&              ghosts,
                                                   const domain::Domain&        domain,
                                                   const astro::Sources&        sources,
+                                                  const turbulence::Turbulence& turbulence,
                                                   signals::Signals&            signals,
                                                   const timesteps::Sync&       sync,
                                                   timesteps::TopStep&          top,
@@ -371,6 +392,7 @@ namespace integrator {
                            mesh::every_cell(on_mesh),
                            mesh,
                            sources,
+                           turbulence,
                            top.longest_step_that_matters(sync, parameters.time_end),
                            domain,
                            top.drift_margin(sync),
@@ -603,6 +625,19 @@ namespace integrator {
                     timesteps::Half::second, of_sync.active, sim.cells.steps, sim.cells.source_clock.data());
                 sim.gravity_static.apply_half(time, of_sync.active, sim.cells.position.data(), state);
                 sim.sources.apply_second_half(time, of_sync.active, sim.cells.position.data(), state);
+                sim.turbulence.apply_half(time,
+                                          of_sync.active,
+                                          sim.cells.position.data(),
+                                          on_mesh.volume,
+                                          state,
+                                          sim.sources.lowest_specific_energy());
+            }
+            if constexpr (config::turbulence) {
+                if (sim.sync.ends_top_step) {
+                    const timers::Scope timer("TURBULENCE");
+                    sim.turbulence.end_top_step(
+                        sim.top.length_of_this_top_step(), state, on_mesh, sim.sources.lowest_specific_energy());
+                }
             }
 
             // stop run if a cell is unphysical
@@ -736,6 +771,7 @@ namespace integrator {
                                    sim.sync.time,
                                    sim.step,
                                    parameters.astro.units,
+                                   sim.turbulence.kept(),
                                    sim.cells,
                                    sim.mesh.pointers(),
                                    sim.ghosts.pointers(),

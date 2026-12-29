@@ -23,7 +23,30 @@ import h5py
 import numpy as np
 
 
-_ALL_MESH_MODES = ("random", "cartesian", "polar_ring")
+class CGS:
+    """Physical constants and unit conversions in cgs, the names and values of src/astro/units.h."""
+
+    SOLAR_MASS_IN_G = 1.989e33
+    KPC_IN_CM = 3.085677581e21
+    MPC_IN_CM = 3.085677581e24
+    KM_IN_CM = 1.0e5
+    YEAR_IN_S = 3.15576e7
+    KEV_IN_ERG = 1.602176634e-9
+    BOLTZMANN_CONSTANT = 1.380649e-16
+    PROTON_MASS = 1.67262192e-24
+    SPEED_OF_LIGHT_IN_CM_PER_S = 2.99792458e10
+    GRAVITATIONAL_CONSTANT = 6.67430e-8
+
+
+class GAS:
+    """The fully ionised primordial gas of the code, masses in proton masses, as in src/astro/units.h."""
+
+    HYDROGEN_MASS_FRACTION = 0.76
+    MEAN_MOLECULAR_WEIGHT = 0.6
+    MASS_PER_ELECTRON = 2.0 / (1.0 + HYDROGEN_MASS_FRACTION)
+
+
+_ALL_MESH_MODES = ("random", "cartesian", "stretched", "polar_ring")
 _SHARED_FLAGS = ("filename", "n", "dimension", "mesh_mode", "perturbation",
                  "rng_seed", "extent", "gamma")
 
@@ -71,7 +94,7 @@ def build_arg_parser(
     add("dimension", type=int, default=default_dim, choices=[2, 3])
     add("mesh_mode", type=str, default=default_mesh_mode, choices=list(_ALL_MESH_MODES))
     add("perturbation", type=float, default=default_perturbation,
-        help="cartesian-grid jitter as fraction of cell size")
+        help="cartesian-grid jitter as fraction of cell size; for stretched, the stretch p < 1")
     add("rng_seed", type=int, default=default_rng_seed)
     add("extent", type=float, default=default_extent)
     add("gamma", type=float, default=default_gamma)
@@ -136,18 +159,18 @@ def build_section(enabled):
 
 
 def write_config(args, ic_file, time_end, snapshots=10, options="", parameters="",
-                 memory_limit_in_gb=8):
+                 memory_limit_in_gb=8, moving_mesh=True):
     """Write args.config, the config file of the IC, on the first rank only.
 
     It holds a header, [build] with args.build on, then
-      [options]  dim, moving_mesh, adiabatic_index unless args.gamma is 5/3, and `options` (lines)
+      [options]  dim, moving_mesh (unless not), adiabatic_index unless args.gamma is 5/3, and `options` (lines)
       [run]      ic_file, and time_end with output_dt = time_end / snapshots
       [hydro]    CFL_frac
     and `parameters`, more sections the IC needs. time_end is for the default box and setup.
     """
     if mpi_runtime()[1] != 0:
         return
-    lines = [f"dim = {args.dimension}", "moving_mesh = true"]
+    lines = [f"dim = {args.dimension}"] + (["moving_mesh = true"] if moving_mesh else [])
     if args.gamma != 5.0 / 3.0:  # the default of the code; another index must match the build
         lines.append(f"adiabatic_index = {args.gamma!r}")
     lines += [line for line in options.strip().splitlines()]
@@ -317,6 +340,14 @@ def _grid_candidates(total_num_seeds, dimension, extent, rng_seed, mesh_mode, pe
         else:
             cols = ((ids // n) % n, ids // (n * n), ids % n)
         pos = np.column_stack([(c.astype(np.float64) + 0.5) * dx for c in cols])
+        if mesh_mode == "stretched":
+            # each coordinate s mapped to s - p sin(2 pi s) / (2 pi), periodic and monotonic for p < 1: the cells are
+            # 1 - p of dx wide at s = 0 and 1 + p at s = 1/2
+            if not 0.0 <= perturbation < 1.0:
+                raise ValueError("a stretched mesh needs 0 <= perturbation < 1")
+            s = pos / extent
+            pos = (s - perturbation * np.sin(2.0 * np.pi * s) / (2.0 * np.pi)) * extent
+            return pos % extent
         if perturbation != 0.0:
             for d in range(dimension):
                 pos[:, d] += per_particle_signed(rng_seed, ids, axis=d) * (perturbation * dx)

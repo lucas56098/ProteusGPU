@@ -1,9 +1,12 @@
-"""Shared helpers for the convergence cases under tests/convergence/.
+"""Shared helpers for the cases under tests/convergence/ and tests/accuracy/.
 
-A case is a directory holding two files: case.sh says what to run, check.py says what
-to measure. The runner builds the code, does the runs, and writes a manifest naming one
-output directory per resolution; check.py reads it, computes an error norm for each, and
-reports the observed convergence order.
+A convergence case is a directory holding two files: case.sh says what to run, check.py says
+what to measure. An accuracy case is one file, NAME.py, holding both: a CASE dict says what to
+run, a check function what to measure, and main() serves the runner either. The runner
+(tests/util/cases.sh) builds the code, does the runs, and writes a manifest naming one output
+directory per resolution; the check reads it and computes an error for each: a convergence case
+reports the observed order with report(), an accuracy case compares each run on its own against
+its tolerance.
 
 A case never has to know how it was built or launched -- load() hides the per-rank files
 an MPI run produces, so the same check.py serves every variant.
@@ -68,6 +71,50 @@ def l1(values, exact, volume, mask=None):
     if mask is not None:
         values, exact, volume = values[mask], exact[mask], volume[mask]
     return float(np.sum(np.abs(values - exact) * volume) / np.sum(volume))
+
+
+def _toml_value(value):
+    if isinstance(value, bool):
+        return "true" if value else "false"
+    if isinstance(value, str):
+        return json.dumps(value)
+    return repr(value)
+
+
+def _shell_quote(text):
+    return "'" + str(text).replace("'", "'\\''") + "'"
+
+
+def describe(case):
+    """The CASE dict of a one-file case as the shell assignments of a case.sh, for the runner.
+
+    CASE holds desc, dim, resolutions (a list), time_end and ic, and may hold options (a list of
+    compile-time options, key or key=value), parameters ({section: {key: value}}, more sections
+    of the config file of its runs) and output_dt (the time between snapshots, else only the last).
+    """
+    sections = "\n\n".join(f"[{name}]\n" + "\n".join(f"{k} = {_toml_value(v)}" for k, v in keys.items())
+                           for name, keys in case.get("parameters", {}).items())
+    shell = {
+        "CASE_DESC": case["desc"],
+        "CASE_DIM": case["dim"],
+        "CASE_RESOLUTIONS": " ".join(str(n) for n in case["resolutions"]),
+        "CASE_TIME_END": case["time_end"],
+        "CASE_IC": case["ic"],
+        "CASE_OPTIONS": " ".join(case.get("options", [])),
+        "CASE_PARAMETERS": sections,
+        "CASE_OUTPUT_DT": case.get("output_dt", ""),
+    }
+    return "\n".join(f"{k}={_shell_quote(v)}" for k, v in shell.items())
+
+
+def main(case, check):
+    """Entry point of a one-file case: with --case, prints the case for the runner; with a manifest, runs
+    check(manifest), which prints its measures, what a pass means as its last line, and returns True if it passes.
+    """
+    if len(sys.argv) > 1 and sys.argv[1] == "--case":
+        print(describe(case))
+        return 0
+    return 0 if check(load_manifest()) else 1
 
 
 def report(errors, min_order, label="L1"):

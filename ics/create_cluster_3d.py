@@ -26,6 +26,8 @@ from scipy.integrate import solve_ivp
 from scipy.interpolate import interp1d
 
 from common import (
+    CGS,
+    GAS,
     Mesh,
     build_arg_parser,
     mpi_runtime,
@@ -35,19 +37,6 @@ from common import (
     write_config,
     write_ic,
 )
-
-# cgs constants
-G_CGS = 6.67430e-8
-KPC = 3.085677581e21
-MPC = 3.085677581e24
-MSUN = 1.989e33
-M_H = 1.67262192e-24
-K_B = 1.380649e-16
-KEV_ERG = 1.602176634e-9
-KM_S = 1.0e5
-X_H = 0.76
-MU = 0.6                    # ionized ICM mean molecular weight
-MU_E = 2.0 / (1.0 + X_H)    # mean mass per electron / m_H
 
 # --- Table 1 (Fournier et al.) ---
 M_NFW = 6.6e14      # Msun
@@ -66,17 +55,17 @@ R_REF = 10.0        # kpc
 
 def build_gravity_code_units(UL, UM, UT):
     """Reproduce gravity_init() exactly, in code units. Returns g(r_code) callable."""
-    G = G_CGS * UM * UT * UT / (UL**3)
+    G = CGS.GRAVITATIONAL_CONSTANT * UM * UT * UT / (UL**3)
     mc = np.log(1.0 + C_NFW) - C_NFW / (1.0 + C_NFW)
-    H0_code = H0 * KM_S / MPC * UT
+    H0_code = H0 * CGS.KM_IN_CM / CGS.MPC_IN_CM * UT
     rho_s = 200.0 * C_NFW**3 * H0_code**2 / (8.0 * np.pi * G * mc)
-    M_nfw_c = M_NFW * MSUN / UM
+    M_nfw_c = M_NFW * CGS.SOLAR_MASS_IN_G / UM
     nfw_Rs = (M_nfw_c / (4.0 * np.pi * rho_s * mc)) ** (1.0 / 3.0)
     nfw_A = G * M_nfw_c / mc
-    hq_R = R_BCG * KPC / UL
-    hq_GM = G * (M_BCG * MSUN / UM)
-    bh_GM = G * (M_BH * MSUN / UM)
-    bh_eps2 = (EPS_SMBH * KPC / UL) ** 2
+    hq_R = R_BCG * CGS.KPC_IN_CM / UL
+    hq_GM = G * (M_BCG * CGS.SOLAR_MASS_IN_G / UM)
+    bh_GM = G * (M_BH * CGS.SOLAR_MASS_IN_G / UM)
+    bh_eps2 = (EPS_SMBH * CGS.KPC_IN_CM / UL) ** 2
 
     def g_code(r):
         r2 = r * r
@@ -93,18 +82,18 @@ def build_gravity_code_units(UL, UM, UT):
 
 def K_erg(r_cm):
     """ACCEPT entropy profile K(r) in erg cm^2 (r in cm)."""
-    return (K0 + K100 * (r_cm / (100.0 * KPC)) ** ALPHA_K) * KEV_ERG
+    return (K0 + K100 * (r_cm / (100.0 * CGS.KPC_IN_CM)) ** ALPHA_K) * CGS.KEV_IN_ERG
 
 
 def solve_hse(g_cgs, r_min_cm, r_max_cm, gamma):
     """Integrate dP/dr = -mu_e m_H n_e g, n_e = (P mu/(mu_e K))^(1/gamma), from r_ref out and in."""
-    r_ref_cm = R_REF * KPC
-    P_ref = (MU_E / MU) * K_erg(r_ref_cm) * N_E_REF ** gamma
+    r_ref_cm = R_REF * CGS.KPC_IN_CM
+    P_ref = (GAS.MASS_PER_ELECTRON / GAS.MEAN_MOLECULAR_WEIGHT) * K_erg(r_ref_cm) * N_E_REF ** gamma
 
     def dPdr(r, P):
         P = max(P[0], 1e-40)
-        n_e = (P * MU / (MU_E * K_erg(r))) ** (1.0 / gamma)
-        return [-MU_E * M_H * g_cgs(r) * n_e]
+        n_e = (P * GAS.MEAN_MOLECULAR_WEIGHT / (GAS.MASS_PER_ELECTRON * K_erg(r))) ** (1.0 / gamma)
+        return [-GAS.MASS_PER_ELECTRON * CGS.PROTON_MASS * g_cgs(r) * n_e]
 
     sol_out = solve_ivp(dPdr, [r_ref_cm, r_max_cm], [P_ref], dense_output=True,
                         rtol=1e-8, atol=1e-30, max_step=(r_max_cm - r_ref_cm) / 2000)
@@ -115,9 +104,9 @@ def solve_hse(g_cgs, r_min_cm, r_max_cm, gamma):
                          np.linspace(r_ref_cm, r_max_cm, 6000)])
     P = np.where(rr <= r_ref_cm, sol_in.sol(rr)[0], sol_out.sol(rr)[0])
     P = np.maximum(P, 1e-40)
-    n_e = (P * MU / (MU_E * K_erg(rr))) ** (1.0 / gamma)
-    rho = MU_E * M_H * n_e
-    T = K_erg(rr) * n_e ** (gamma - 1.0) / K_B
+    n_e = (P * GAS.MEAN_MOLECULAR_WEIGHT / (GAS.MASS_PER_ELECTRON * K_erg(rr))) ** (1.0 / gamma)
+    rho = GAS.MASS_PER_ELECTRON * CGS.PROTON_MASS * n_e
+    T = K_erg(rr) * n_e ** (gamma - 1.0) / CGS.BOLTZMANN_CONSTANT
     return rr, rho, P, n_e, T
 
 
@@ -403,10 +392,10 @@ def main():
     root = rank == 0
 
     # unit system: box = L_box; density unit chosen so rho_code ~ 1 at the reference density
-    UL = args.L_box_kpc * KPC
+    UL = args.L_box_kpc * CGS.KPC_IN_CM
     UV = args.unit_velocity_cgs
     UT = UL / UV
-    U_density = MU_E * M_H * N_E_REF          # rho_code = 1 at n_e = n_e_ref
+    U_density = GAS.MASS_PER_ELECTRON * CGS.PROTON_MASS * N_E_REF          # rho_code = 1 at n_e = n_e_ref
     UM = U_density * UL**3
     U_pressure = U_density * UV * UV
 
@@ -415,19 +404,19 @@ def main():
 
     # HSE profile out to the box corner (sqrt(3)/2 * L for a cube). Deterministic, so every
     # rank solves it and they agree without communicating.
-    rr, rho_cgs, P_cgs, n_e, T = solve_hse(g_cgs, 0.05 * KPC, 0.88 * UL, args.gamma)
+    rr, rho_cgs, P_cgs, n_e, T = solve_hse(g_cgs, 0.05 * CGS.KPC_IN_CM, 0.88 * UL, args.gamma)
     prof_rho = interp1d(rr, rho_cgs, bounds_error=False, fill_value=(rho_cgs[0], rho_cgs[-1]))
     prof_P = interp1d(rr, P_cgs, bounds_error=False, fill_value=(P_cgs[0], P_cgs[-1]))
 
     if root:
-        print(f"HSE profile: n_e(10kpc)={np.interp(10*KPC, rr, n_e):.4g} cm^-3 (target {N_E_REF})")
+        print(f"HSE profile: n_e(10kpc)={np.interp(10*CGS.KPC_IN_CM, rr, n_e):.4g} cm^-3 (target {N_E_REF})")
         for rk in [5, 10, 30, 50, 100]:
-            print(f"  r={rk:4d} kpc: n_e={np.interp(rk*KPC, rr, n_e):.3g}  T={np.interp(rk*KPC, rr, T):.3g} K")
+            print(f"  r={rk:4d} kpc: n_e={np.interp(rk*CGS.KPC_IN_CM, rr, n_e):.3g}  T={np.interp(rk*CGS.KPC_IN_CM, rr, T):.3g} K")
 
     mesh, n_finest = build_cluster_mesh(args)
     modes = velocity_modes(args.n_modes, 12.5 / args.L_box_kpc, 50.0 / args.L_box_kpc,
                            25.0 / args.L_box_kpc, args.rng_seed)
-    sigma_code = args.sigma_v_kms * KM_S / UV
+    sigma_code = args.sigma_v_kms * CGS.KM_IN_CM / UV
 
     if root:
         print(f"mesh: {mesh.n_global} cells, finest {args.L_box_kpc/n_finest:.2f} kpc/cell, "

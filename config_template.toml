@@ -56,18 +56,24 @@ moving_mesh = true                    # the mesh moves with the gas, otherwise i
                                       # moving_mesh; default off)
 #adiabatic_index = 1.4                # of the ideal gas (default 5/3)
 
-# static external gravity: the main switch, with one or more of its fields
+# static external gravity [gravity_static]
 #gravity_static = true                # static external gravity, with one or more of:
 #gravity_static_axis = true           #  - uniform along one box axis, see [gravity_static]
 #gravity_static_nfw = true            #  - NFW halo, radial (needs astro_physics)
 #gravity_static_hernquist = true      #  - Hernquist galaxy, radial (needs astro_physics)
 #gravity_static_smbh = true           #  - softened point mass, e.g. a black hole, radial (needs astro_physics)
 
-# mesh building
-#tree_leaf_points = 8                 # points in a leaf of the neighbour tree, 1 to 15 (default 8)
-#mesh_min_cells_on_gpu = 1000         # lists of fewer cells are built on the CPU, 0 for none (default 1000)
+# driven turbulence [turbulence]
+#turbulence = true                    # main switch, with a paraboloid spectrum peaking at k_driv
+#turbulence_spectrum_band = true      #  - a flat spectrum from k_min to k_max instead
+#turbulence_thermal_balance = true    #  - keep the global thermal energy constant (i.e. local cooling only)
+#turbulence_auto_amplitude = true     #  - scale the driving to achieve the desired velocity dispersion
 
-# astrophysics
+# mesh building
+#tree_leaf_points = 8                 # points in a leaf of the neighbour tree, 1 to 15 (default: 8)
+#mesh_min_cells_on_gpu = 1000         # lists of fewer cells are built on the CPU, 0 for none (default: 1000)
+
+# astrophysics [astro]
 #astro_physics = true                 # the main switch of the astrophysical sources: code units in cgs, see [astro]
 #cooling = true                       # radiative cooling from a table, down to a temperature floor
 #sf_feedback = true                   # naive star formation feedback
@@ -84,9 +90,9 @@ ic_file = "ics/IC.hdf5"               # the initial conditions, an HDF5 file (re
 output_directory = "./output/"        # where the snapshots go (required)
 time_end = 0.1                        # the time the run ends at (required)
 output_dt = 0.01                      # the time between two snapshots (required)
-#write_snapshots = false              # false for only the profile, as for timing runs (default true)
+#write_snapshots = false              # false for only the profile, as for timing runs (default: true)
 memory_limit_in_gb = 8                # the memory one rank may use, in GB (required)
-#most_cells_per_rank = 1000000        # the rebalancing gives no rank more cells (default no limit)
+#most_cells_per_rank = 1000000        # the rebalancing gives no rank more cells (default: no limit)
 
 [hydro]
 CFL_frac = 0.3                        # the share of its CFL step a cell takes, at most 1 (required)
@@ -104,6 +110,16 @@ CFL_frac = 0.3                        # the share of its CFL step a cell takes, 
                                       # (required with gravity_static_axis)
 #core = 0.3                           # the half width of the uniform part around the centre, 0.5 for no buffer
                                       # (required with gravity_static_axis)
+
+[turbulence]
+#velocity = 0.5                       # velocity dispersion target [code units] (required)
+#alpha_corr = 2.5                     # amplitude coefficient for the energy input rate (required)
+#sol_weight = 0.5                     # 1 solenoidal, 0 compressive, 0.5 the natural mix (required)
+#k_min = 1.0                          # minimum driven wave number, in 2 pi / L (default: 1)
+#k_max = 3.0                          # maximum driven wave number, in 2 pi / L (default: 3)
+#k_driv = 2.0                         # driving wave number, sets theturnover time T = L / (k_driv velocity) (default: 2)
+#steps_per_turnover = 50              # number of driving pattern changes per turnover time (default: 50)
+#random_seed = 42                     # seed of the driving sequence (required)
 
 # with astro_physics: only the parameters of the options turned on
 [astro]
@@ -125,7 +141,7 @@ CFL_frac = 0.3                        # the share of its CFL step a cell takes, 
 #smbh_softening = 0.05                # the softening of the black hole in kpc
 
 # cooling
-#cooling_table = "ics/cooling_table_schure2009.txt"   # temperature in K, rate in erg cm^3/s
+#cooling_table = "data/cooling_schure09.txt"   # temperature in K, rate in erg cm^3/s
 #T_floor = 1.0e4                      # the lowest temperature in K
 
 # sf_feedback

@@ -33,6 +33,8 @@ namespace io {
         // helpers (defined at end of file)
         hid_t open_file_of_cells(const char* path, const char* what);
         template <typename Number> Number header_number(hid_t file, const char* path, const char* name);
+        turbulence::State read_turbulence_state(hid_t file, const char* path);
+        void write_turbulence_state(hid_t header, const turbulence::State& state);
         long rows_of_every_field(hid_t file, const char* path, const std::vector<Field>& fields);
         Rows rows_of_this_rank(long n_all);
         void put_seeds_and_gas_into_cells(hid_t file, const char* path, const Rows& rows, cells::Cells& cells);
@@ -179,8 +181,10 @@ namespace io {
         }
 
         // header
-        const SnapshotHeader header{header_number<double>(file, path.c_str(), "time"),
-                                    header_number<int>(file, path.c_str(), "step")};
+        SnapshotHeader header{header_number<double>(file, path.c_str(), "time"),
+                              header_number<int>(file, path.c_str(), "step"),
+                              turbulence::State{}};
+        if constexpr (config::turbulence) header.turbulence = read_turbulence_state(file, path.c_str());
         logging::print("INPUT: Snapshot loaded successfully! (%ld cells, t = %g)", n_all, header.time);
         return header;
     }
@@ -207,6 +211,7 @@ namespace io {
                         double                         time,
                         int                            step,
                         const astro::Units&            units,
+                        const turbulence::State&       turbulence,
                         const cells::Cells&            cells,
                         const mesh::MeshPointers&      mesh,
                         const ghosts::GhostPointers&   ghosts,
@@ -232,6 +237,7 @@ namespace io {
                 write_attribute(header, "UnitMass_in_g", units.mass_in_g);
                 write_attribute(header, "UnitVelocity_in_cm_per_s", units.velocity_in_cm_per_s);
             }
+            if constexpr (config::turbulence) write_turbulence_state(header, turbulence);
         }
 
         // mesh: ids, seeds, mesh velocities (+ mesh geometry with OUTPUT_DEBUG)
@@ -329,6 +335,68 @@ namespace io {
                 logging::stop_run("INPUT: %s has no header/%s", path, name);
             }
             return value;
+        }
+
+        // the names of the components of the amplitude and the mean of the driving in the header
+        const char* const TURBULENCE_AMPLITUDE[3] = {"turbulence_amplitude_x",
+                                                     "turbulence_amplitude_y",
+                                                     "turbulence_amplitude_z"};
+        const char* const TURBULENCE_MEAN[3]      = {"turbulence_mean_x", "turbulence_mean_y", "turbulence_mean_z"};
+        const char* const TURBULENCE_BULK[3]      = {"turbulence_bulk_velocity_x",
+                                                     "turbulence_bulk_velocity_y",
+                                                     "turbulence_bulk_velocity_z"};
+
+        turbulence::State read_turbulence_state(hid_t file, const char* path) {
+            turbulence::State state;
+            state.pattern = (long)header_number<int64_t>(file, path, "turbulence_pattern");
+            for (int d = 0; d < config::dim; d++) {
+                state.amplitude[d]     = header_number<double>(file, path, TURBULENCE_AMPLITUDE[d]);
+                state.mean[d]          = header_number<double>(file, path, TURBULENCE_MEAN[d]);
+                state.bulk_velocity[d] = header_number<double>(file, path, TURBULENCE_BULK[d]);
+            }
+            state.thermal_energy          = header_number<double>(file, path, "turbulence_thermal_energy");
+            state.rate_of_others          = header_number<double>(file, path, "turbulence_rate_of_others");
+            state.leftover                = header_number<double>(file, path, "turbulence_leftover");
+            state.thermal_energy_at_start = header_number<double>(file, path, "turbulence_thermal_energy_at_start");
+            state.work                    = header_number<double>(file, path, "turbulence_work");
+            state.heat                    = header_number<double>(file, path, "turbulence_heat");
+            state.work_exponent           = header_number<int>(file, path, "turbulence_work_exponent");
+            state.heat_exponent           = header_number<int>(file, path, "turbulence_heat_exponent");
+            turbulence::Parameters& was   = state.parameters;
+            was.velocity                  = header_number<double>(file, path, "turbulence_velocity");
+            was.alpha_corr                = header_number<double>(file, path, "turbulence_alpha_corr");
+            was.sol_weight                = header_number<double>(file, path, "turbulence_sol_weight");
+            was.k_min                     = header_number<double>(file, path, "turbulence_k_min");
+            was.k_max                     = header_number<double>(file, path, "turbulence_k_max");
+            was.k_driv                    = header_number<double>(file, path, "turbulence_k_driv");
+            was.steps_per_turnover        = (long)header_number<int64_t>(file, path, "turbulence_steps_per_turnover");
+            was.random_seed               = (long)header_number<int64_t>(file, path, "turbulence_random_seed");
+            return state;
+        }
+
+        void write_turbulence_state(hid_t header, const turbulence::State& state) {
+            write_attribute(header, "turbulence_pattern", (int64_t)state.pattern);
+            for (int d = 0; d < config::dim; d++) {
+                write_attribute(header, TURBULENCE_AMPLITUDE[d], state.amplitude[d]);
+                write_attribute(header, TURBULENCE_MEAN[d], state.mean[d]);
+                write_attribute(header, TURBULENCE_BULK[d], state.bulk_velocity[d]);
+            }
+            write_attribute(header, "turbulence_thermal_energy", state.thermal_energy);
+            write_attribute(header, "turbulence_rate_of_others", state.rate_of_others);
+            write_attribute(header, "turbulence_leftover", state.leftover);
+            write_attribute(header, "turbulence_thermal_energy_at_start", state.thermal_energy_at_start);
+            write_attribute(header, "turbulence_work", state.work);
+            write_attribute(header, "turbulence_heat", state.heat);
+            write_attribute(header, "turbulence_work_exponent", state.work_exponent);
+            write_attribute(header, "turbulence_heat_exponent", state.heat_exponent);
+            write_attribute(header, "turbulence_velocity", state.parameters.velocity);
+            write_attribute(header, "turbulence_alpha_corr", state.parameters.alpha_corr);
+            write_attribute(header, "turbulence_sol_weight", state.parameters.sol_weight);
+            write_attribute(header, "turbulence_k_min", state.parameters.k_min);
+            write_attribute(header, "turbulence_k_max", state.parameters.k_max);
+            write_attribute(header, "turbulence_k_driv", state.parameters.k_driv);
+            write_attribute(header, "turbulence_steps_per_turnover", (int64_t)state.parameters.steps_per_turnover);
+            write_attribute(header, "turbulence_random_seed", (int64_t)state.parameters.random_seed);
         }
 
         // get rows of the fields (stops run if they differ)
