@@ -9,6 +9,8 @@ directory.
 import argparse
 import re
 import time
+from collections import deque
+from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path
 
 import h5py
@@ -23,10 +25,10 @@ from scipy.spatial import cKDTree
 def compute_quantity(quantity, rho, vel, energy):
     if quantity == 'rho':
         values = rho
-        label = 'Density (rho)'
+        label = 'Density'
     elif quantity == 'vel_mag':
         values = np.sqrt(vel[:, 0] ** 2 + vel[:, 1] ** 2)
-        label = 'Velocity Magnitude |v|'
+        label = 'Velocity'
     elif quantity == 'vel_x':
         values = vel[:, 0]
         label = 'Velocity x'
@@ -96,7 +98,7 @@ def discover_snapshots(input_dir, pattern, n_ranks=None):
     return files
 
 
-def read_snapshot(snapshot_path, quantity, n_ranks=None):
+def read_snapshot(snapshot_path, quantity, n_ranks=None, log=False):
     if n_ranks is None:
         files = [snapshot_path]
     else:
@@ -130,6 +132,11 @@ def read_snapshot(snapshot_path, quantity, n_ranks=None):
         rank_ids = np.repeat(np.arange(n_ranks, dtype=np.int32), counts)
 
     values, label = compute_quantity(quantity, rho, vel, energy)
+    if log:
+        if values.min() <= 0.0:
+            raise ValueError(f'--log needs values above zero, but {quantity} goes down to {values.min():g}')
+        values = np.log10(values)
+        label = r'log$_{10}$ ' + label
     return seeds, values, label, extent, rank_ids
 
 
@@ -147,6 +154,119 @@ def build_frame_image(seeds, values, extent, resolution):
     return image
 
 
+def full_frame_image(snapshot_path, quantity, size, n_ranks=None, log=False):
+    """Values on the pixels of a (width, height) frame, which spans the box in x and its central strip in y; and the time."""
+    seeds, values, label, extent, _ = read_snapshot(snapshot_path, quantity, n_ranks=n_ranks, log=log)
+    first = snapshot_path if n_ranks is None else _rank_path(snapshot_path, 0)
+    with h5py.File(first, 'r') as f:
+        sim_time = float(f['header'].attrs['time'])
+
+    width, height = size
+    pixel_size = extent / width
+    y_low = 0.5 * (extent - height * pixel_size)
+    x = (np.arange(width) + 0.5) * pixel_size
+    y = y_low + (np.arange(height) + 0.5) * pixel_size
+
+    # the cells of the strip, with a margin for those centred outside it
+    margin = 0.05 * extent
+    near = (seeds[:, 1] > y[0] - margin) & (seeds[:, 1] < y[-1] + margin)
+    pixels = np.stack(np.meshgrid(x, y), axis=-1).reshape(-1, 2)
+    _, indices = cKDTree(seeds[near, :2]).query(pixels)
+    return values[near][indices].reshape(height, width).astype(np.float32), sim_time, label
+
+
+def animate_full_frame(
+    input_dir,
+    output_file,
+    size,
+    quantity='rho',
+    pattern='snapshot_*.hdf5',
+    vmin=None,
+    vmax=None,
+    cmap_name='viridis',
+    fps=10,
+    n_ranks=None,
+    workers=1,
+    cbar_labels_inside=False,
+    log=False,
+):
+    """Movie of size = (width, height) pixels filled by the gas, without axes, with the time and a small colorbar."""
+    t_start = time.perf_counter()
+    width, height = size
+    if height > width:
+        raise ValueError('--size needs width >= height')
+    if width % 2 or height % 2:
+        raise ValueError('--size needs even numbers of pixels')
+    if Path(output_file).suffix.lower() != '.mp4':
+        raise ValueError('--size needs an .mp4 output file')
+
+    snapshots = discover_snapshots(input_dir, pattern, n_ranks=n_ranks)
+    print(f'Found {len(snapshots)} snapshots, {width}x{height} at {fps} fps, {workers} workers')
+
+    # without both limits, those of a tenth of the snapshots
+    if vmin is None or vmax is None:
+        sample = [read_snapshot(s, quantity, n_ranks=n_ranks, log=log)[1]
+                  for s in snapshots[::max(1, len(snapshots) // 10)]]
+        vmin = min(float(v.min()) for v in sample) if vmin is None else vmin
+        vmax = max(float(v.max()) for v in sample) if vmax is None else vmax
+    print(f'Color range      : [{vmin:.4e}, {vmax:.4e}]')
+
+    dpi = 100
+    fig = plt.figure(figsize=(width / dpi, height / dpi), dpi=dpi)
+    ax = fig.add_axes((0, 0, 1, 1))
+    ax.set_axis_off()
+    im = ax.imshow(np.full((height, width), vmin), origin='lower', cmap=plt.get_cmap(cmap_name, 4096),
+                   vmin=vmin, vmax=vmax, interpolation='nearest', aspect='auto')
+
+    font = height / 1080 * 20
+    time_label = ax.text(0.015, 0.97, '', transform=ax.transAxes, color='white', fontsize=font, va='top')
+    cax = fig.add_axes((0.37, 0.04, 0.18, 0.03) if cbar_labels_inside else (0.37, 0.055, 0.18, 0.016))
+    cbar = fig.colorbar(im, cax=cax, orientation='horizontal')
+    cbar.outline.set_edgecolor('white')
+
+    # five values, at the ends of the bar and every quarter of it
+    fractions = np.linspace(0.0, 1.0, 5)
+    ticks = vmin + fractions * (vmax - vmin)
+    # one decimal, more only if the values are less than 0.1 apart
+    decimals = max(1, int(np.ceil(-np.log10(ticks[1] - ticks[0])))) if vmax > vmin else 1
+    tick_labels = [f'{tick:.{decimals}f}' for tick in ticks]
+    if cbar_labels_inside:
+        # without tick marks, dark on the bright colors and white on the dark ones; those at the ends stay in the bar
+        cbar.set_ticks([])
+        for fraction, tick_label in zip(fractions, tick_labels, strict=True):
+            brightness = np.dot(im.cmap(fraction)[:3], (0.299, 0.587, 0.114))
+            align = {0.0: 'left', 1.0: 'right'}.get(fraction, 'center')
+            inset = {'left': 0.02, 'center': 0.0, 'right': -0.02}[align]
+            cax.text(fraction + inset, 0.47, tick_label, transform=cax.transAxes, ha=align, va='center',
+                     fontsize=0.7 * font, color='black' if brightness > 0.5 else 'white')
+    else:
+        cbar.set_ticks(ticks, labels=tick_labels)
+        cax.tick_params(colors='white', labelsize=0.7 * font)
+    cbar.minorticks_off()
+
+    writer = animation.FFMpegWriter(fps=fps, codec='h264', extra_args=['-crf', '17', '-pix_fmt', 'yuv420p'])
+    with ProcessPoolExecutor(workers) as pool, writer.saving(fig, output_file, dpi):
+        pending = deque()
+        remaining = iter(snapshots)
+        for frame_idx in range(len(snapshots)):
+            # a few frames ahead, so that finished images do not pile up in memory
+            while len(pending) < 2 * workers and (snap := next(remaining, None)) is not None:
+                pending.append(pool.submit(full_frame_image, snap, quantity, size, n_ranks, log))
+            image, sim_time, label = pending.popleft().result()
+            im.set_data(image)
+            time_label.set_text(f't = {sim_time:.2f}')
+            cbar.set_label(label, color='white', fontsize=0.8 * font, labelpad=0.5 * font)
+            cax.xaxis.set_label_position('top')
+            writer.grab_frame()
+            if (frame_idx + 1) % 50 == 0:
+                print(f'Frame {frame_idx + 1}/{len(snapshots)}, {time.perf_counter() - t_start:.0f}s', flush=True)
+
+    plt.close(fig)
+    print(f'Saved animation: {output_file}')
+    print(f'Total time: {time.perf_counter() - t_start:.3f}s')
+    return True
+
+
 def animate_2d_fast(
     input_dir,
     output_file,
@@ -161,7 +281,18 @@ def animate_2d_fast(
     show_seeds=True,
     n_ranks=None,
     rank_colors=False,
+    size=None,
+    workers=1,
+    cbar_labels_inside=False,
+    log=False,
 ):
+    if size is not None:
+        return animate_full_frame(
+            input_dir, output_file, size, quantity=quantity, pattern=pattern, vmin=vmin, vmax=vmax,
+            cmap_name=cmap_name, fps=fps, n_ranks=n_ranks, workers=workers,
+            cbar_labels_inside=cbar_labels_inside, log=log,
+        )
+
     t_start = time.perf_counter()
 
     snapshots = discover_snapshots(input_dir, pattern, n_ranks=n_ranks)
@@ -176,7 +307,7 @@ def animate_2d_fast(
     maxs = []
     extents = []
     for snap in snapshots:
-        seeds, values, label, extent, _ = read_snapshot(snap, quantity, n_ranks=n_ranks)
+        seeds, values, label, extent, _ = read_snapshot(snap, quantity, n_ranks=n_ranks, log=log)
         mins.append(values.min())
         maxs.append(values.max())
         extents.append(extent)
@@ -202,14 +333,13 @@ def animate_2d_fast(
     norm = Normalize(vmin=vmin, vmax=vmax)
 
     fig, ax = plt.subplots(figsize=(10, 9))
-    initial = np.zeros((resolution, resolution), dtype=float)
+    initial = np.full((resolution, resolution), vmin, dtype=float)
     im = ax.imshow(
         initial,
         origin='lower',
         extent=[0, extent, 0, extent],
         cmap=cmap,
-        vmin=vmin,
-        vmax=vmax,
+        norm=norm,
         interpolation='nearest',
         aspect='equal',
     )
@@ -242,7 +372,7 @@ def animate_2d_fast(
     def update(frame_idx):
         snap = snapshots[frame_idx]
         t0 = time.perf_counter()
-        seeds, values, _, _, rank_ids = read_snapshot(snap, quantity, n_ranks=n_ranks)
+        seeds, values, _, _, rank_ids = read_snapshot(snap, quantity, n_ranks=n_ranks, log=log)
         image = build_frame_image(seeds, values, extent, resolution)
         im.set_data(image)
 
@@ -338,6 +468,8 @@ if __name__ == '__main__':
     )
     parser.add_argument('--vmin', type=float, default=None, help='Colorbar min')
     parser.add_argument('--vmax', type=float, default=None, help='Colorbar max')
+    parser.add_argument('--log', action='store_true', 
+                        help='Plot log10 of the quantity; --vmin and --vmax are then log10 values too')
     parser.add_argument(
         '--cmap',
         type=str,
@@ -382,6 +514,29 @@ if __name__ == '__main__':
         ),
     )
 
+    parser.add_argument(
+        '--size',
+        type=int,
+        nargs=2,
+        default=None,
+        metavar=('WIDTH', 'HEIGHT'),
+        help=(
+            'Full-frame movie of this many pixels, e.g. 1920 1080: the box across its width and '
+            'the central strip in y, without axes and seeds. Overrides --resolution and --dpi.'
+        ),
+    )
+    parser.add_argument(
+        '--cbar-labels-inside',
+        action='store_true',
+        help='Write the values inside the colorbar, without tick marks, only with --size',
+    )
+    parser.add_argument(
+        '--workers',
+        type=int,
+        default=1,
+        help='Processes building the frames in parallel, only with --size (default: 1)',
+    )
+
     args = parser.parse_args()
 
     animate_2d_fast(
@@ -398,4 +553,8 @@ if __name__ == '__main__':
         show_seeds=not args.no_seeds,
         n_ranks=args.n_ranks,
         rank_colors=args.rank_colors,
+        size=args.size,
+        workers=args.workers,
+        cbar_labels_inside=args.cbar_labels_inside,
+        log=args.log,
     )
